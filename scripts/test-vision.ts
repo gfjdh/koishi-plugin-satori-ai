@@ -151,7 +151,23 @@ async function main() {
     assert(none.includes('你看不到这张图'), '一张都没取到时才说看不到图')
 
     const quoted = buildImageFailureNote({ total: 1, used: 0, quotedTotal: 1, quotedUsed: 0 })
-    assert(quoted.includes('引用的图片无法识别'), '只有引用图片失败时说明是引用图片')
+    assert(quoted.includes('引用的图片无法读取'), '只有引用图片失败时说明是引用图片读不到')
+    assert(!quoted.includes('图片无法识别'), '引用图片的问题不要混成普通图片无法识别')
+
+    // 本次消息的图识别成功、引用图取不到：两句要分开，不能只说「另有 N 张没加载出来」
+    const quotedWithUsed = buildImageFailureNote({ total: 2, used: 1, quotedTotal: 1, quotedUsed: 0 })
+    assert(quotedWithUsed.includes('引用的图片无法读取'), '部分成功时仍要说明引用的图读不到')
+    assert(quotedWithUsed.includes('已经识别出的图片内容仍然有效'), '已识别出的描述要保持有效')
+    assert(!quotedWithUsed.includes('另有'), '没有其它失败图片时不说「另有」')
+
+    // 引用图取不到 + 本次消息也有图失败：两种原因分两句说明
+    const quotedAndOther = buildImageFailureNote({ total: 3, used: 1, quotedTotal: 1, quotedUsed: 0 })
+    assert(quotedAndOther.includes('引用的图片无法读取'), '混合失败时保留引用图片的说明')
+    assert(quotedAndOther.includes('另有 1 张图片没有加载出来'), '混合失败时其它图片单独说明')
+
+    const quotedAllFailed = buildImageFailureNote({ total: 2, used: 0, quotedTotal: 1, quotedUsed: 0 })
+    assert(quotedAllFailed.includes('引用的图片无法读取')
+      && quotedAllFailed.includes('图片无法识别'), '全部失败时两种原因都要写明')
 
     const censored = buildImageFailureNote({ total: 1, used: 0, quotedTotal: 0, quotedUsed: 0, censored: true })
     assert(censored.includes('内容违规') && !censored.includes('看不到'), '内容违规时不说成看不到')

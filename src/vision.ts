@@ -170,12 +170,25 @@ export function buildImageFailureNote(input: {
   if (censored) {
     return '[图片内容违规：图中内容违反了内容规定，不要描述或猜测图中内容，直接告诉用户图片内容违规、无法讨论]'
   }
-  if (used === 0) {
-    return quotedUsed < quotedTotal
-      ? '[引用的图片无法识别：你看不到这张图，不要描述或猜测图中内容，直接告诉用户图片没加载出来]'
-      : '[图片无法识别：你看不到这张图，不要描述或猜测图中内容]'
+  // 引用的图片不是「下载失败」，而是引用的媒体本来就取不到（Chronocat 的引用
+  // 记录只想得到本地不存在的文件）。单独说明，别和本次消息的图片混成一句。
+  const quotedFailed = Math.max(0, quotedTotal - quotedUsed)
+  const otherFailed = Math.max(0, total - used - quotedFailed)
+  const notes: string[] = []
+  if (quotedFailed > 0) {
+    const plural = quotedFailed > 1
+    notes.push(used > 0
+      ? `[引用的图片无法读取：用户引用的消息里${plural ? `还有 ${quotedFailed} 张图` : '那张图'}系统读不到，`
+        + `不要描述或猜测${plural ? '它们' : '它'}的内容；已经识别出的图片内容仍然有效]`
+      : `[引用的图片无法读取：${plural ? `这 ${quotedFailed} 张图都` : '这张图'}来自用户引用的消息，系统读不到，`
+        + `你看不到${plural ? '它们' : '它'}，不要描述或猜测图中内容，直接告诉用户引用的图片无法读取]`)
   }
-  return `[另有 ${total - used} 张图片没有加载出来，不要描述或猜测这些图片的内容]`
+  if (otherFailed > 0) {
+    notes.push(used === 0
+      ? '[图片无法识别：你看不到这张图，不要描述或猜测图中内容]'
+      : `[另有 ${otherFailed} 张图片没有加载出来，不要描述或猜测这些图片的内容]`)
+  }
+  return notes.join('\n')
 }
 
 /** 识图提示词：带上本消息正文，并要求重点描述与问题相关的部分 */
