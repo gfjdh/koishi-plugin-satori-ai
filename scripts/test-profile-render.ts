@@ -134,6 +134,39 @@ async function testManagers() {
   const updated = await gated.summarize('g:123', '昨天群里聊了一会儿。', [], null, new Date())
   assert(updated === 'ok', '有新归档块时才更新画像')
   assert(calls === 1 && saves === 1, '更新时调用一次模型并落库')
+
+  // ---------- 场景 4：历史回填不受「新归档块」门禁 ----------
+  // 回填材料是窗口外的高层汇总，与最近有没有新 topic 无关：门禁若作用在回填上，
+  // 安静的群会每轮心跳都“尝试一次”然后被静默跳过，backfilledAt 永远写不进去。
+  hasNew = false
+  const callsBefore = calls
+  const savesBefore = saves
+  const backfilled = await gated.backfill('g:123', [
+    { label: '最近一周总结', content: '上周群里聊过群聊记忆功能。' },
+  ], null)
+  assert(backfilled === 'ok', '没有新归档块时，历史回填仍然执行')
+  assert(calls === callsBefore + 1 && saves === savesBefore + 1, '回填调用一次模型并写库')
+
+  const doneRepo = {
+    getProfile: async (scopeId: string) => ({
+      scopeId,
+      data: { entries, backfilledAt: '2026-11-15T05:00:00.000Z' },
+      updatedAt: new Date('2026-11-15T05:00:00.000Z'),
+    }),
+    hasMemoriesCreatedSince: async () => true,
+    saveProfile: async () => { saves += 1 },
+  }
+  const done = new ProfileManager({} as any, doneRepo as any, gateApi as any, {
+    enabled: true, dryRun: false, maxEntries: 100, contextEntries: 10,
+    buildPrompt: buildGroupProfilePrompt,
+    requireNewMemoryOf: 'topic',
+  })
+  const callsBeforeDone = calls
+  const again = await done.backfill('g:123', [
+    { label: '最近一周总结', content: '上周群里聊过群聊记忆功能。' },
+  ], null)
+  assert(again === 'skipped', '已有 backfilledAt 时不再回填')
+  assert(calls === callsBeforeDone, '已回填的 scope 不再调用模型')
 }
 
 testManagers().catch((err) => {

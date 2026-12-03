@@ -313,6 +313,13 @@ async function main() {
       assert(daily.includes(section), `提示词要求 ${section} 栏目`)
     }
     assert(daily.includes('【今日最喜欢】'), '提示词要求输出今日最喜欢')
+    // 点评放最后：模型写到点评容易提前收尾，热词/最喜欢必须在它前面
+    const hotIndex = daily.indexOf('【热词】词1')
+    const favoriteIndex = daily.indexOf('【今日最喜欢】昵称')
+    const commentIndex = daily.indexOf('【点评】你自己的点评')
+    assert(hotIndex > 0 && favoriteIndex > hotIndex && commentIndex > favoriteIndex,
+      '热词与今日最喜欢排在点评之前')
+    assert(daily.includes('必须写全，不能省略'), '提示词要求热词与最喜欢不能省略')
     assert(daily.includes('小标题｜具体内容'), '提示词要求要闻用小标题｜具体内容')
     assert(daily.includes('不要出现你自己的态度'), '标题要求只做客观概括')
     assert(daily.includes('｜一句点评'), '提示词要求金句带一句点评')
@@ -355,6 +362,7 @@ async function main() {
     )[0].content
     assert(empty.includes('本期没有可选的群友'), '候选列表为空时明确提示')
     assert(empty.includes('不要输出最喜欢这一栏'), '候选列表为空时要求跳过最喜欢')
+    assert(empty.includes('【热词】必须写'), '候选为空时热词仍然必须写')
     assert(empty.includes('不要输出活跃这一栏'), '没有活跃榜候选时不输出活跃栏目')
   }
 

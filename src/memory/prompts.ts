@@ -457,6 +457,10 @@ export function buildGroupReportTask(
     ? `【${spec.favoriteLabel}】昵称｜档位｜理由
 （昵称只能从候选列表里选。档位只能是「有点喜欢」「喜欢」「非常喜欢」三选一，按你自己的喜好来定，不要每期都给最高档。理由 15-40 字，必须说清是因为哪件具体的事；不要提发言条数、排行、话痨、活跃度，也不要写「很活跃」这种空话。提到时间时按报告周期说：今天 / 这一周 / 这个月 / 这一年。）`
     : '（本期没有候选群友，不要输出最喜欢这一栏。）'
+  // 点评放在最后：模型偶尔写到点评就以为文章结束了，把热词和最喜欢留在它后面会整栏丢失
+  const tailRule = participants.length
+    ? `· 【热词】和【${spec.favoriteLabel}】必须写全，不能省略；不要因为字数够了就提前收尾。字数超了就压缩点评和要闻，不要省略栏目。`
+    : '· 【热词】必须写；不要因为字数够了就提前收尾。字数超了就压缩点评和要闻，不要省略栏目。'
   const rankingBlock = ranking.length
     ? `\n活跃榜候选（只用于【活跃】栏目，按活跃度排序）：\n${ranking
       .map((item, index) => `${index + 1}. ${item.name}`)
@@ -497,11 +501,12 @@ ${quoteBlock}${rankingBlock}
 （写 ${spec.newsItemCount} 条左右，每条单独一个【要闻】栏目；小标题 6-14 字，只概括这一条讲的事，不要带评论；正文约 ${spec.newsItemChars} 字，可以分多段。按事情的重要性排序，条数由你根据材料决定。多写具体的人、具体的事和群里的原话细节，不要只写笼统印象。）
 ${quoteHint}
 ${rankingHint}
-【点评】你自己的点评，约 ${spec.commentChars} 字，说说你的看法、吐槽或感受。
 【热词】词1 / 词2 / 词3
 （${spec.hotwordCount} 个左右，每个 2-6 字，从本期材料里提炼。）
 ${favoriteHint}
-${noRepeat}· 最后一个栏目之后不要再写任何内容。`,
+${noRepeat}【点评】你自己的点评，约 ${spec.commentChars} 字，说说你的看法、吐槽或感受。
+${tailRule}
+· 最后一个栏目之后不要再写任何内容。`,
   }]
 }
 

@@ -1460,6 +1460,15 @@ export class SAT extends Sat {
         context.spec.newsItemMaxChars * context.spec.newsItemCount,
       )
     }
+    // 模型偶尔写到点评就提前收尾，漏掉后面的热词/最喜欢；留日志便于发现
+    const missingSections: string[] = []
+    if (!sections.hotwords.length) missingSections.push('热词')
+    if (context.allowFavorite && context.favoriteCandidates.length && !sections.favorite) {
+      missingSections.push(context.spec.favoriteLabel)
+    }
+    if (missingSections.length) {
+      logger.warn(`群${context.spec.title}模型输出缺少栏目：${missingSections.join('、')}（channel=${session.channelId}）`)
+    }
 
     const favorite = context.allowFavorite
       ? await this.applyDigestFavorite(sections.favorite, context.favoriteCandidates, context.previousFavorite)

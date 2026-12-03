@@ -192,7 +192,7 @@ export class ProfileManager {
 
     return this.applyUpdate(scopeId, profile?.data, input, user, BACKFILL_REJECT_COOLDOWN_MS, {
       backfilledAt: new Date().toISOString(),
-    })
+    }, { skipNewMemoryGate: true })
   }
 
   /** 调模型、清洗 delta、合并落库。 */
@@ -203,9 +203,13 @@ export class ProfileManager {
     user: User | null,
     cooldownMs: number,
     extra: Partial<ProfileData> = {},
+    /** 历史回填不受「上次更新之后必须有新归档块」门禁约束：它的材料是窗口外
+     *  的高层汇总，与最近有没有新 topic 无关。跳过门禁不会造成反复调用——
+     *  回填每个 scope 只走一次，成功即写 backfilledAt。 */
+    options: { skipNewMemoryGate?: boolean } = {},
   ): Promise<ProfileOutcome> {
     const entries = existing?.entries || []
-    if (!(await this.hasNewMemorySinceLastUpdate(scopeId, existing))) {
+    if (!options.skipNewMemoryGate && !(await this.hasNewMemorySinceLastUpdate(scopeId, existing))) {
       logger.debug(`画像没有新归档可吃，跳过 scope=${scopeId}`)
       return 'skipped'
     }
