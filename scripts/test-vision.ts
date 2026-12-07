@@ -113,6 +113,13 @@ async function main() {
 
     const withPrevious = buildVisionPrompt('这是什么？', 2, 0, 1)
     assert(withPrevious.includes('1 张来自用户上一条消息'), '提示词说明上一条消息来源')
+
+    // 重点角色特征只在配置了内容时注入
+    const withFocus = buildVisionPrompt('看看这是谁', 1, 0, 0, '博丽灵梦：红白巫女服、红色蝴蝶结')
+    assert(withFocus.includes('博丽灵梦：红白巫女服、红色蝴蝶结'), '提示词注入重点角色特征')
+    assert(withFocus.includes('重点辨认的角色'), '重点角色特征带有说明')
+    const emptyFocus = buildVisionPrompt('看看这是谁', 1, 0, 0, '   ')
+    assert(!emptyFocus.includes('重点辨认的角色'), '重点角色特征为空时不注入')
   }
 
   // ---------- 场景 6：上一条纯图片消息的缓存 ----------

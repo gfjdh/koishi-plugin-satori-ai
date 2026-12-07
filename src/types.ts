@@ -199,6 +199,7 @@ export namespace Sat {
     vision_LLM_URL: string
     vision_LLM: string
     vision_LLM_key: string[]
+    vision_focus_characters: string
     prompt: string
     reasoner_prompt: string
 
@@ -385,6 +386,7 @@ export namespace Sat {
         Schema.array(String).role('secret'),
         Schema.transform(String, value => [value]),
       ]).default([]).role('secret').description('识图模型api_key（留空则不启用识图）'),
+      vision_focus_characters: Schema.string().role('textarea').default('').description('识图重点角色特征：填写希望识图模型重点辨认的角色及其外观特征（如「博丽灵梦：红白巫女服、红色蝴蝶结」），每行一个；内容会注入识图提示词作为判断参考，留空则不注入'),
       prompt: Schema.string().role('textarea').description('人格设定'),
       reasoner_prompt: Schema.string().role('textarea').description('思考提示词（对于非深度思考模型模仿思维链时生效）')
       .default('你在思考时应当逐步分析以下内容：1.当前对话的禁止事项；2.是否与群聊中其他人的发言有关联；3.是否与当前用户之前说的话有关联；4.对话的具体要求；5.用户的意图如何；6.最终的发言的主要内容。'),

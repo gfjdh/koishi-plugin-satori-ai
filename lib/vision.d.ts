@@ -56,4 +56,4 @@ export declare function buildImageFailureNote(input: {
     censored?: boolean;
 }): string;
 /** 识图提示词：带上本消息正文，并要求重点描述与问题相关的部分 */
-export declare function buildVisionPrompt(text: string, imageCount: number, quotedCount: number, previousCount?: number): string;
+export declare function buildVisionPrompt(text: string, imageCount: number, quotedCount: number, previousCount?: number, focusCharacters?: string): string;

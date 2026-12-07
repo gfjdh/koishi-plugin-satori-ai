@@ -784,7 +784,7 @@ export class SAT extends Sat {
     logger.info(`发起识图：${dataUrls.length} 张图 user=${session.userId}`)
     const result = await this.apiClient.visionChat(
       dataUrls,
-      buildVisionPrompt(text, dataUrls.length, quotedUsed, previous),
+      buildVisionPrompt(text, dataUrls.length, quotedUsed, previous, this.config.vision_focus_characters),
     )
     if (result.error) {
       logger.warn(`识图失败：${result.content}`)

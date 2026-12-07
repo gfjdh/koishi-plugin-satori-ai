@@ -177,6 +177,7 @@ export declare namespace Sat {
         vision_LLM_URL: string;
         vision_LLM: string;
         vision_LLM_key: string[];
+        vision_focus_characters: string;
         prompt: string;
         reasoner_prompt: string;
         no_system_prompt: boolean;

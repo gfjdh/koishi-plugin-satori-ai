@@ -179,7 +179,7 @@ export function buildImageFailureNote(input: {
     const plural = quotedFailed > 1
     notes.push(used > 0
       ? `[引用的图片无法读取：用户引用的消息里${plural ? `还有 ${quotedFailed} 张图` : '那张图'}系统读不到，`
-        + `不要描述或猜测${plural ? '它们' : '它'}的内容；已经识别出的图片内容仍然有效]`
+        + `不要描述或猜测${plural ? '它们' : '它'}的内容，直接告诉用户引用的图片无法读取；已经识别出的图片内容仍然有效]`
       : `[引用的图片无法读取：${plural ? `这 ${quotedFailed} 张图都` : '这张图'}来自用户引用的消息，系统读不到，`
         + `你看不到${plural ? '它们' : '它'}，不要描述或猜测图中内容，直接告诉用户引用的图片无法读取]`)
   }
@@ -197,6 +197,7 @@ export function buildVisionPrompt(
   imageCount: number,
   quotedCount: number,
   previousCount = 0,
+  focusCharacters = '',
 ): string {
   const question = stripImageTags(text)
   const sources = [
@@ -204,10 +205,16 @@ export function buildVisionPrompt(
     previousCount ? `${previousCount} 张来自用户上一条消息` : '',
   ].filter(Boolean).join('，')
   const sourceLine = sources ? `其中${sources}。` : ''
+  // 重点角色特征：用户配置的参考信息，只在填写时注入，避免空段落干扰模型
+  const focus = (focusCharacters || '').trim()
+  const focusSection = focus
+    ? `\n以下是需要重点辨认的角色及其外观特征，请对照这些特征判断图中出现的角色；`
+      + `图里没有这些角色时不要硬套：\n${focus}\n`
+    : ''
   return `请描述下面${imageCount > 1 ? ` ${imageCount} 张` : ''}图片的内容，供后续对话使用。
 ${question ? `用户这条消息的正文是：「${question}」` : '用户这条消息没有正文。'}
 ${sourceLine}
-
+${focusSection}
 要求：
 · 重点描述与消息正文相关的内容；正文没提到的地方简单带过。
 · 图中有少量文字时原样转写，有大量文字时简要概括。
@@ -218,6 +225,6 @@ ${sourceLine}
   - 不确定、不认识、或只是觉得像某个角色时，写「角色：不确定」，不要猜；
   - 图中没有角色（真人、物体、风景等）时写「角色：无」；
   - 身份行只写角色名，不要写外貌、动作或推测理由。
-· 遇到暴力、色情、违法内容只做中性描述，不展开细节；如果整张图都是色情、血腥、暴力或违法内容，不要描述，只输出${VISION_BLOCK_MARKER}。
+· 遇到暴力、色情、违法内容只做中性描述，不展开细节；
 · 按顺序用「图1：」「图2：」分段；每张图的正文描述控制在 150 字以内。`
 }
