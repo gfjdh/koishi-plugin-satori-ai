@@ -38,8 +38,6 @@ export declare function guessImageMime(buffer: Buffer): string;
 export declare function downloadImageAsDataUrl(ctx: Context, src: string, http?: {
     get: (url: string, config?: any) => Promise<any>;
 }, retryDelayMs?: number): Promise<string | null>;
-/** 识图模型判定整张图违规时输出的标记，由系统拦截并丢弃整段描述 */
-export declare const VISION_BLOCK_MARKER = "\u3010\u5185\u5BB9\u8FDD\u89C4\u3011";
 /**
  * 图片没取全时给主模型的提示。
  *
@@ -56,4 +54,5 @@ export declare function buildImageFailureNote(input: {
     censored?: boolean;
 }): string;
 /** 识图提示词：带上本消息正文，并要求重点描述与问题相关的部分 */
+export declare function buildVisionResultNote(): string;
 export declare function buildVisionPrompt(text: string, imageCount: number, quotedCount: number, previousCount?: number, focusCharacters?: string): string;

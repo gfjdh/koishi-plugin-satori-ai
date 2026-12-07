@@ -4,7 +4,7 @@
 // 要保证的事：能从本次消息和引用消息里抽图片、正文里的 img 标签会被去掉、
 // 图片能转成 data URL、识图提示词带上原消息正文。
 import {
-  buildImageFailureNote, buildVisionPrompt, collectImages, currentImages, downloadImageAsDataUrl, guessImageMime, hasTextContent, isDownloadable, stripImageTags,
+  buildImageFailureNote, buildVisionPrompt, buildVisionResultNote, collectImages, currentImages, downloadImageAsDataUrl, guessImageMime, hasTextContent, isDownloadable, stripImageTags,
 } from '../src/vision'
 import { consumeVisionUsage } from '../src/database'
 import {
@@ -109,7 +109,6 @@ async function main() {
     assert(prompt.includes('「角色：无」'), '没有角色时要求写无')
     assert(prompt.includes('身份行只写角色名'), '身份行只写名字，不写推测理由')
     assert(prompt.includes('只做中性描述'), '提示词带内容安全软约束')
-    assert(prompt.includes('【内容违规】'), '整图违规时要求输出拦截标记')
 
     const withPrevious = buildVisionPrompt('这是什么？', 2, 0, 1)
     assert(withPrevious.includes('1 张来自用户上一条消息'), '提示词说明上一条消息来源')
@@ -120,6 +119,14 @@ async function main() {
     assert(withFocus.includes('重点辨认的角色'), '重点角色特征带有说明')
     const emptyFocus = buildVisionPrompt('看看这是谁', 1, 0, 0, '   ')
     assert(!emptyFocus.includes('重点辨认的角色'), '重点角色特征为空时不注入')
+
+    // 线上事故：识图写「角色：不确定」，主模型仍凭外貌说出具体角色名。
+    // 注入给主模型的规则必须明确「以识图结果为准」，并禁止自行补充身份。
+    const note = buildVisionResultNote()
+    assert(note.includes('必须以') && note.includes('为准'), '规则要求主模型以识图结果为准')
+    assert(note.includes('「不确定」') && note.includes('不要自己猜'), '识图不确定时禁止主模型猜角色名')
+    assert(note.includes('不要凭外貌或印象改成别的角色'), '识图给出的身份不能被主模型改写')
+    assert(note.includes('用户本条消息里自己说出的名字可以沿用'), '用户自己说的名字仍可沿用')
   }
 
   // ---------- 场景 6：上一条纯图片消息的缓存 ----------

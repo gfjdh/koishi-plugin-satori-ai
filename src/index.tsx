@@ -26,7 +26,7 @@ import { Sat, User, FavorabilityConfig, APIConfig, MiddlewareConfig } from './ty
 import { addOutputCensor, buildQuoteNote, filterResponse, hasCensorMark, processPrompt, splitSentences, stripReplyMarker, updateUserPWithTicket } from './utils'
 import { MoodManager } from './mood'
 import { buildScheduleText, loadScheduleFile } from './schedule'
-import { CollectedImage, VISION_BLOCK_MARKER, VISION_MAX_IMAGES, buildImageFailureNote, buildVisionPrompt, collectImages, downloadImageAsDataUrl, isDownloadable } from './vision'
+import { CollectedImage, VISION_MAX_IMAGES, buildImageFailureNote, buildVisionPrompt, buildVisionResultNote, collectImages, downloadImageAsDataUrl, isDownloadable } from './vision'
 import { takeRecentImageMessage } from './image-cache'
 import { applyCharacterReference, loadCharacters } from './character-recognition'
 import { Game } from './game'
@@ -537,7 +537,9 @@ export class SAT extends Sat {
         imageCensored = !!result.censored
         if (result.description) {
           // 身份由识图模型给出；角色库只补充官方外观，供主模型核对，不再生成候选
-          finalPrompt = `${processedPrompt}\n\n[图片内容]\n${applyCharacterReference(result.description)}`.trim()
+          // 末尾附上使用规则：主模型必须以识图结果为准，不能自己编角色身份
+          finalPrompt = (`${processedPrompt}\n\n[图片内容]\n${applyCharacterReference(result.description)}`
+            + `\n\n${buildVisionResultNote()}`).trim()
         }
       } else {
         const result = await this.loadImageParts(session, images)
@@ -800,8 +802,6 @@ export class SAT extends Sat {
     }
     // 识图原文先落日志：即使随后被内容审核拦截，也能回看模型到底描述了什么
     logger.info(`识图原文（${session.userId}）：${rawDescription}`)
-    // 识图模型自己判定整张图违规时输出标记，直接按内容违规拦截
-    if (rawDescription.includes(VISION_BLOCK_MARKER)) return markCensored('原因=识图模型判定内容违规')
 
     // 识图结果会进入主模型和长期记忆，按用户输入对待：过审查，命中就整段丢弃
     const censored = this.ctx.censor ? await this.ctx.censor.transform(rawDescription, session) : rawDescription

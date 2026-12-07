@@ -147,9 +147,6 @@ export async function downloadImageAsDataUrl(
   return null
 }
 
-/** 识图模型判定整张图违规时输出的标记，由系统拦截并丢弃整段描述 */
-export const VISION_BLOCK_MARKER = '【内容违规】'
-
 /**
  * 图片没取全时给主模型的提示。
  *
@@ -192,6 +189,15 @@ export function buildImageFailureNote(input: {
 }
 
 /** 识图提示词：带上本消息正文，并要求重点描述与问题相关的部分 */
+export function buildVisionResultNote(): string {
+  return `[识图结果使用规则]
+上面的 [图片内容] 是识图模型对原图的判断，本轮关于图片的一切描述必须以此为准：
+· 身份行给出了角色名，就直接采用，不要凭外貌或印象改成别的角色；
+· 身份行写「不确定」或没有给出角色名，说明识图模型认不出：不要自己猜出具体角色名，只能如实说认不出并描述外观；用户本条消息里自己说出的名字可以沿用，但不要补充新的角色名；
+· 身份行写「无」时，图里不是角色，不要硬认成某个角色；
+· 不要用记忆、群友昵称或已有印象补全识图结果没有给出的身份。`
+}
+
 export function buildVisionPrompt(
   text: string,
   imageCount: number,
