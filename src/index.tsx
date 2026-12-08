@@ -11,8 +11,8 @@ import { isGroupSession } from './memory/group'
 import { PromptBuildOptions } from './memory/context'
 import { buildGroupReportTask, buildGroupDigestTask, digestMaxOutputTokens } from './memory/prompts'
 import {
-  cleanDigest, clampDailyDigest, DigestParticipant, DigestRange, parseReportSections,
-  ReportFavorite, ReportSections, resolveDigestFavorite,
+  cleanDigest, clampDailyDigest, DigestParticipant, DigestRange, parseDigestDuration,
+  parseReportSections, ReportFavorite, ReportSections, resolveDigestFavorite,
 } from './memory/group-digest'
 import { formatTime } from './memory/summarizer'
 import { isRejectedContent } from './memory/reject'
@@ -412,9 +412,8 @@ export class SAT extends Sat {
         return this.memoryService.view(scopeId)
       })
 
-    // 不能用 -h：help 插件给每个指令都加了 `-h, --help`
-    ctx.command('省流', '省流：总结群聊；可加 -H 小时 / -d 天 / -m 月 / -y 年 指定范围', { authority: 1 })
-      .option('hours', '-H <hours:number> 最近多少小时')
+    ctx.command('省流', '省流：总结群聊；可加 -t 时长(hh:mm) / -d 天 / -m 月 / -y 年 指定范围', { authority: 1 })
+      .option('time', '-t <time:string> 最近时长 hh:mm（如 1:30 是 1 小时 30 分）')
       .option('days', '-d <days:number> 最近多少天')
       .option('months', '-m <months:number> 最近多少个月')
       .option('years', '-y <years:number> 最近多少年')
@@ -1383,6 +1382,9 @@ export class SAT extends Sat {
   // 省流：走正常对话的系统提示（人格/画像/好感度），但不注入金字塔与召回，也不留记忆
   private async handleDigest(session: Session, range?: DigestRange) {
     if (!isGroupSession(session)) return '「省流」只能在群里用。'
+    if (range?.time && !parseDigestDuration(range.time)) {
+      return '时长格式不对，应为 hh:mm，如「省流 -t 1:30」表示最近 1 小时 30 分。'
+    }
     const user = await ensureUserExists(this.ctx, session.userId, session.username)
     if (this.config.enable_favorability && user
       && user.favorability < this.config.favorability_div_2) {

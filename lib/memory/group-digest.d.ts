@@ -6,9 +6,10 @@ export declare const DIGEST_LEVELS: Granularity[];
 export declare const DAILY_DIGEST_MAX_CHARS = 1600;
 /** 省流至少要有的消息条数：几句话不值得生成一段概要 */
 export declare const MIN_DIGEST_MESSAGES = 50;
-/** 「省流 -h/-d/-m/-y」给出的范围；多个单位同时给出时依次往前推 */
+/** 「省流 -t/-d/-m/-y」给出的范围；多个单位同时给出时依次往前推 */
 export interface DigestRange {
-    hours?: number;
+    /** 时长，形如 `1:30`（1 小时 30 分）；只写数字时按小时算 */
+    time?: string;
     days?: number;
     months?: number;
     years?: number;
@@ -16,9 +17,17 @@ export interface DigestRange {
 /** 未给范围时，近 10 分钟的发言不作为「上次发言」的起点 */
 export declare const DIGEST_RECENT_IGNORE_MS: number;
 /**
+ * 把「-t hh:mm」解析成时长。接受 `5:00`、`1:30`、`5`（小时），全角冒号也认；
+ * 分钟超过 59 或总时长为 0 时返回 null。
+ */
+export declare function parseDigestDuration(text: string): {
+    hours: number;
+    minutes: number;
+} | null;
+/**
  * 「最近 N 小时/天/月/年」的起点。
- * 小时/天按滚动时长（-h 1 = 往前 1 小时，-d 5 = 往前 120 小时），月/年按日历
- * （-m 1 是同一个日期上个月，目标月份没有这一天时取当月最后一天）。
+ * 小时（-t）与天（-d）按滚动时长（-t 1:30 = 往前 1 小时 30 分，-d 5 = 往前 120 小时），
+ * 月/年按日历（-m 1 是同一个日期上个月，目标月份没有这一天时取当月最后一天）。
  * 多个单位同时给出时累加。
  */
 export declare function digestRangeStart(now: Date, timezoneOffset: number, range: DigestRange): Date;

@@ -6,7 +6,7 @@
 // 用户上次发言、没有节点时退回原文、概要只做清洗不截断。
 import {
   DIGEST_RECENT_IGNORE_MS, MIN_DIGEST_MESSAGES, cleanDigest, digestRangeStart, formatDigestMaterials,
-  hasDigestRange, selectDigestNodes,
+  hasDigestRange, parseDigestDuration, selectDigestNodes,
 } from '../src/memory/group-digest'
 import { buildGroupDigestTask, digestMaxOutputTokens, digestTargetChars } from '../src/memory/prompts'
 import { Granularity, SatDialogue, SatMemory } from '../src/memory/schema'
@@ -183,10 +183,13 @@ async function main() {
     assert(digestMaxOutputTokens('字'.repeat(30_000)) <= 8192, '材料极多时不超过 8192')
   }
 
-  // ---------- 场景 7：-h/-d/-m/-y 的范围起点 ----------
+  // ---------- 场景 7：-t/-d/-m/-y 的范围起点 ----------
   {
     const now = localAt(2026, 11, 15, 12)
-    assert(+digestRangeStart(now, 8, { hours: 1 }) === +localAt(2026, 11, 15, 12) - 3_600_000, '-H 1 往前 1 小时')
+    assert(+digestRangeStart(now, 8, { time: '1:00' }) === +now - 3_600_000, '-t 1:00 往前 1 小时')
+    assert(+digestRangeStart(now, 8, { time: '1:30' }) === +now - 90 * 60_000, '-t 1:30 往前 1 小时 30 分')
+    assert(+digestRangeStart(now, 8, { time: '05:00' }) === +now - 5 * 3_600_000, '-t 05:00 往前 5 小时')
+    assert(+digestRangeStart(now, 8, { time: '5' }) === +now - 5 * 3_600_000, '-t 只写数字时按小时算')
     assert(+digestRangeStart(now, 8, { days: 5 }) === +localAt(2026, 11, 10, 12), '-d 5 往前 5×24 小时')
     assert(+digestRangeStart(now, 8, { months: 1 }) === +localAt(2026, 10, 15, 12), '-m 1 按日历往前一个月')
     assert(+digestRangeStart(now, 8, { years: 1 }) === +localAt(2025, 11, 15, 12), '-y 1 往前一个自然年')
@@ -202,12 +205,19 @@ async function main() {
       '多个单位同时给出时累加',
     )
     assert(
-      +digestRangeStart(now, 8, { days: 1, hours: 2 }) === +localAt(2026, 11, 14, 10),
-      '天与小时可以叠加',
+      +digestRangeStart(now, 8, { days: 1, time: '2:30' }) === +localAt(2026, 11, 14, 9, 30),
+      '天与时长可以叠加',
     )
 
+    assert(parseDigestDuration('1:30')!.minutes === 30, '解析 1:30 的分钟')
+    assert(parseDigestDuration('01:05')!.hours === 1, '解析前导零 01:05')
+    assert(parseDigestDuration('1：30')!.minutes === 30, '全角冒号也认')
+    assert(parseDigestDuration('1:60') === null, '分钟超过 59 视为无效')
+    assert(parseDigestDuration('0:00') === null, '时长为 0 视为无效')
+    assert(parseDigestDuration('abc') === null, '非时间文本视为无效')
+
     assert(!hasDigestRange({}) && !hasDigestRange(undefined), '没有范围选项时走默认逻辑')
-    assert(hasDigestRange({ hours: 1 }), '-H 也算给了范围')
+    assert(hasDigestRange({ time: '1:00' }), '-t 也算给了范围')
     assert(hasDigestRange({ days: 1 }), '给了范围选项时按范围算')
   }
 

@@ -362,7 +362,7 @@ export class MemoryService {
     const scopeId = groupScopeId(channelId)
     const now = new Date()
 
-    // 给了 -h/-d/-m/-y 就用「现在往前推 N」；否则从用户最近 10 分钟之前的最后一条发言算起
+    // 给了 -t/-d/-m/-y 就用「现在往前推 N」；否则从用户最近 10 分钟之前的最后一条发言算起
     let from: Date
     if (hasDigestRange(range)) {
       from = digestRangeStart(now, this.config.memory_timezone_offset, range)

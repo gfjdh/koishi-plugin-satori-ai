@@ -29,9 +29,10 @@ export const DAILY_DIGEST_MAX_CHARS = 1600
 /** 省流至少要有的消息条数：几句话不值得生成一段概要 */
 export const MIN_DIGEST_MESSAGES = 50
 
-/** 「省流 -h/-d/-m/-y」给出的范围；多个单位同时给出时依次往前推 */
+/** 「省流 -t/-d/-m/-y」给出的范围；多个单位同时给出时依次往前推 */
 export interface DigestRange {
-  hours?: number
+  /** 时长，形如 `1:30`（1 小时 30 分）；只写数字时按小时算 */
+  time?: string
   days?: number
   months?: number
   years?: number
@@ -41,9 +42,23 @@ export interface DigestRange {
 export const DIGEST_RECENT_IGNORE_MS = 10 * 60_000
 
 /**
+ * 把「-t hh:mm」解析成时长。接受 `5:00`、`1:30`、`5`（小时），全角冒号也认；
+ * 分钟超过 59 或总时长为 0 时返回 null。
+ */
+export function parseDigestDuration(text: string): { hours: number, minutes: number } | null {
+  const match = /^(\d{1,3})(?:[:：](\d{1,2}))?$/.exec((text || '').trim())
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = match[2] ? Number(match[2]) : 0
+  if (minutes > 59) return null
+  if (!hours && !minutes) return null
+  return { hours, minutes }
+}
+
+/**
  * 「最近 N 小时/天/月/年」的起点。
- * 小时/天按滚动时长（-h 1 = 往前 1 小时，-d 5 = 往前 120 小时），月/年按日历
- * （-m 1 是同一个日期上个月，目标月份没有这一天时取当月最后一天）。
+ * 小时（-t）与天（-d）按滚动时长（-t 1:30 = 往前 1 小时 30 分，-d 5 = 往前 120 小时），
+ * 月/年按日历（-m 1 是同一个日期上个月，目标月份没有这一天时取当月最后一天）。
  * 多个单位同时给出时累加。
  */
 export function digestRangeStart(now: Date, timezoneOffset: number, range: DigestRange): Date {
@@ -53,7 +68,7 @@ export function digestRangeStart(now: Date, timezoneOffset: number, range: Diges
   const years = Math.max(0, Math.floor(range.years || 0))
   const months = Math.max(0, Math.floor(range.months || 0))
   const days = Math.max(0, Math.floor(range.days || 0))
-  const hours = Math.max(0, Math.floor(range.hours || 0))
+  const duration = parseDigestDuration(range.time || '')
 
   if (years) local.setUTCFullYear(local.getUTCFullYear() - years)
   if (months) {
@@ -65,14 +80,16 @@ export function digestRangeStart(now: Date, timezoneOffset: number, range: Diges
     local.setUTCDate(Math.min(day, lastDay))
   }
   if (days) local.setUTCDate(local.getUTCDate() - days)
-  if (hours) local.setTime(local.getTime() - hours * 3_600_000)
+  if (duration) {
+    local.setTime(local.getTime() - duration.hours * 3_600_000 - duration.minutes * 60_000)
+  }
 
   return new Date(local.getTime() - offsetMs)
 }
 
 export function hasDigestRange(range?: DigestRange): boolean {
   if (!range) return false
-  return (range.hours || 0) > 0 || (range.days || 0) > 0
+  return !!(range.time || '').trim() || (range.days || 0) > 0
     || (range.months || 0) > 0 || (range.years || 0) > 0
 }
 
