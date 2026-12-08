@@ -28,7 +28,7 @@ import {
 import { oneLine } from './text'
 import { ProfileManager } from './profile'
 import { redactSensitiveText } from './redact'
-import { isRejectedContent } from './reject'
+import { isRefusalContent, isRejectedContent } from './reject'
 import { lastBoundary } from './retrieval'
 
 const logger = new Logger('satori-summary')
@@ -100,6 +100,12 @@ interface CallBudget {
 
 /** 单次归档尝试的结果：ok 成功；empty 没有可归档内容；rejected 内容被模型审核拒绝；failed 其他失败 */
 export type ArchiveOutcome = 'ok' | 'empty' | 'rejected' | 'failed'
+
+/** 归档尝试的完整结果；last 是本次覆盖的最后一条对话时间（没有对话时为空） */
+interface ArchiveAttempt {
+  outcome: ArchiveOutcome
+  last?: Date
+}
 
 interface ArchiveBlock {
   from: Date
@@ -349,16 +355,36 @@ export class Summarizer {
         shouldSwitch = answer.startsWith('是')
       }
 
-      if (shouldSwitch) await this.archiveTopicLocked(scopeId, user)
+      if (!shouldSwitch) return
+
+      const cursor = new Date(meta.topicStart)
+      const key = this.topicFailureKey(scopeId, cursor)
+      const { outcome, last } = await this.archiveTopicLocked(scopeId, user)
+      if (outcome === 'ok' || outcome === 'empty') {
+        this.topicFailures.delete(key)
+        return
+      }
+
+      // 同一条 topic 连续失败到阈值（或内容审核直接拒绝）就跳过这段未归档对话，
+      // 把游标推到它之后，新对话继续正常归档。热路径不按天跳过：那会连累
+      // 当天后面本来能归档的内容。
+      const failures = (this.topicFailures.get(key) || 0) + 1
+      if (outcome === 'rejected' || failures >= TOPIC_SKIP_AFTER_FAILURES) {
+        await this.skipTopic(scopeId, last)
+        this.topicFailures.delete(key)
+        return
+      }
+      this.topicFailures.set(key, failures)
+      logger.debug(`topic 归档失败 scope=${scopeId} 第 ${failures}/${TOPIC_SKIP_AFTER_FAILURES} 次`)
     })
   }
 
   /**
    * 把游标所在自然日内、尚未归档的对话归档为一条 topic 记忆。
    * 超过 MAX_ARCHIVE_DIALOGUES 时只取前 200 条（同一天拆成多块）。
-   * 返回是否真的发起并完成了归档。
+   * 返回结果和本次覆盖的最后一条对话时间，失败时供调用方精确跳过。
    */
-  private async archiveTopicLocked(scopeId: string, user: User | null): Promise<ArchiveOutcome> {
+  private async archiveTopicLocked(scopeId: string, user: User | null): Promise<ArchiveAttempt> {
     const meta = await this.repo.ensureMeta(scopeId)
     const cursor = new Date(meta.topicStart)
     // 关键：只看游标所在的那一天，topic 记忆绝不跨日
@@ -369,15 +395,16 @@ export class Summarizer {
       limit: MAX_ARCHIVE_DIALOGUES,
       before: dayEnd,
     })
-    if (!dialogues.length) return 'empty'
+    if (!dialogues.length) return { outcome: 'empty' }
 
     const text = this.formatDialogues(dialogues, user)
     if (this.config.dryRun) {
       logger.info(`[dry-run] topic 归档 scope=${scopeId} 对话=${dialogues.length} 字符=${text.length}`
         + ` 日=${formatTime(cursor, this.tz)}`)
-      return 'empty'
+      return { outcome: 'empty' }
     }
 
+    const last = dialogues[dialogues.length - 1]
     let result = await this.api.auxiliaryChat(buildTopicArchivePrompt(text, this.botName), user)
     if (result.error && isRejectedContent(result.content)) {
       // 被审核拒绝时用脱敏副本再试一次：少一点细节，也好过整天不归档
@@ -386,18 +413,29 @@ export class Summarizer {
     }
     if (result.error) {
       logger.warn(`topic 归档失败 scope=${scopeId}: ${result.content}`)
-      return isRejectedContent(result.content) ? 'rejected' : 'failed'
+      return { outcome: isRejectedContent(result.content) ? 'rejected' : 'failed', last: last.createdAt }
     }
 
-    const parsed = parseLlmJson<ArchiveResult>(result.content)
-    const summary = parsed?.summary?.trim()
+    let parsed = parseLlmJson<ArchiveResult>(result.content)
+    let summary = parsed?.summary?.trim()
+    // HTTP 成功但模型拒答（如“抱歉，我无法回答这个问题。”）不是解析失败：
+    // 原样重试没有意义，先用脱敏副本试一次，仍拒答就按 rejected 立即跳过。
+    if (!summary && isRefusalContent(result.content)) {
+      logger.warn(`topic 归档被模型拒答，改用脱敏输入重试 scope=${scopeId}`)
+      result = await this.api.auxiliaryChat(buildTopicArchivePrompt(redactSensitiveText(text), this.botName), user)
+      if (result.error) {
+        logger.warn(`topic 归档失败 scope=${scopeId}: ${result.content}`)
+        return { outcome: isRejectedContent(result.content) ? 'rejected' : 'failed', last: last.createdAt }
+      }
+      parsed = parseLlmJson<ArchiveResult>(result.content)
+      summary = parsed?.summary?.trim()
+    }
     if (!summary) {
       logger.warn(`topic 归档解析失败 scope=${scopeId}: ${result.content?.slice(0, 200)}`)
-      return 'failed'
+      return { outcome: isRefusalContent(result.content) ? 'rejected' : 'failed', last: last.createdAt }
     }
 
     const periodStart = dialogues[0].createdAt
-    const last = dialogues[dialogues.length - 1]
     // 记忆与游标一次写入：只推进到本批对话的末尾，不跳到 now，
     // 避免丢掉归档期间新到的消息。若这一天已经关闭且没有剩余对话，
     // 直接把游标推到日界——day 级据此判定「该自然日已归档完整」。
@@ -425,7 +463,7 @@ export class Summarizer {
     logger.info(`topic 归档完成 scope=${scopeId} 对话=${dialogues.length}`
       + ` 日=${formatTime(dayStart(cursor, this.tz, this.boundaryHour), this.tz)}`
       + (remaining ? ` 剩余${remaining}条待处理` : ''))
-    return 'ok'
+    return { outcome: 'ok', last: last.createdAt }
   }
 
   /**
@@ -495,8 +533,22 @@ export class Summarizer {
       return isRejectedContent(result.content) ? 'rejected' : 'failed'
     }
 
-    const parsed = parseLlmJson<{ days?: ArchiveDayResult[] }>(result.content)
-    const days = parsed?.days
+    let parsed = parseLlmJson<{ days?: ArchiveDayResult[] }>(result.content)
+    let days = parsed?.days
+    // HTTP 成功但模型拒答：先脱敏重试一次，和单日归档同一套处理
+    if (!Array.isArray(days) && isRefusalContent(result.content)) {
+      logger.warn(`topic 合并归档被模型拒答，改用脱敏输入重试 scope=${scopeId} 天数=${blocks.length}`)
+      result = await this.api.auxiliaryChat(buildTopicBatchPrompt(groups.map(group => ({
+        date: group.date,
+        dialogues: redactSensitiveText(group.dialogues),
+      })), this.botName), user)
+      if (result.error) {
+        logger.warn(`topic 合并归档失败 scope=${scopeId} 天数=${blocks.length}: ${result.content}`)
+        return isRejectedContent(result.content) ? 'rejected' : 'failed'
+      }
+      parsed = parseLlmJson<{ days?: ArchiveDayResult[] }>(result.content)
+      days = parsed?.days
+    }
     const entries = Array.isArray(days) ? days : []
     const byDate = new Map<string, ArchiveDayResult>()
     for (const entry of entries) {
@@ -512,7 +564,7 @@ export class Summarizer {
       if (!entry?.summary?.trim()) {
         logger.warn(`topic 合并归档缺少某天 scope=${scopeId} 日=${groups[index].date}`
           + ` 返回=${(result.content || '').slice(0, 200)}`)
-        return 'failed'
+        return isRefusalContent(result.content) ? 'rejected' : 'failed'
       }
       memories.push({
         scopeId,
@@ -535,28 +587,20 @@ export class Summarizer {
     return 'ok'
   }
 
-  private dayKey(scopeId: string, cursor: Date): string {
-    return `${scopeId}:${dayStart(cursor, this.tz, this.boundaryHour).getTime()}`
+  /** 归档失败计数按游标位置区分：游标不动就是同一条 topic 在重试 */
+  private topicFailureKey(scopeId: string, cursor: Date): string {
+    return `${scopeId}:topic@${cursor.getTime()}`
   }
 
   /**
-   * 跳过游标所在的日子（模型审核拒绝或连续失败）。
-   * 当天还没结束时只跳到本批最后一条对话之后，绝不把游标推到未来。
+   * 跳过一条归档失败的 topic：只把游标推到这次尝试覆盖的最后一条对话之后，
+   * 新对话照常进入下一次归档。不跨过当天剩余内容。
    */
-  private async skipDay(
-    scopeId: string,
-    cursor: Date,
-    dayEnd: Date,
-    reason: string,
-  ): Promise<void> {
-    let next = dayEnd
-    if (dayEnd.getTime() > Date.now()) {
-      const last = await this.repo.getLastDialogueInRange(scopeId, cursor, dayEnd, DIALOGUE_KINDS)
-      next = last ? new Date(last.getTime() + 1) : new Date(cursor.getTime() + 1)
-    }
-    if (next.getTime() <= cursor.getTime()) return
-    logger.warn(`topic 归档跳过 scope=${scopeId} 日=${formatTime(cursor, this.tz)}`
-      + ` 原因=${reason} 跳过至=${formatTime(next, this.tz)}`)
+  private async skipTopic(scopeId: string, last?: Date): Promise<void> {
+    if (!last) return
+    // 同一毫秒可能有多条对话，用 `$gt` 时不能停在最后一条的时间戳上
+    const next = new Date(last.getTime() + 1)
+    logger.warn(`topic 归档跳过 scope=${scopeId} 跳过至=${formatTime(next, this.tz)}`)
     await this.repo.setTopicStart(scopeId, next)
   }
 
@@ -612,7 +656,7 @@ export class Summarizer {
           const outcome = await this.archiveBlocksLocked(scopeId, user, blocks)
           budget.calls -= 1
           if (outcome === 'ok') {
-            this.topicFailures.delete(this.dayKey(scopeId, cursor))
+            this.topicFailures.delete(this.topicFailureKey(scopeId, cursor))
             continue
           }
           // 合并归档不可用时退回单日路径：一次格式错误或某个坏日
@@ -623,22 +667,21 @@ export class Summarizer {
       }
 
       // 2) 单日归档：重日、稀疏日不足两天以及合并失败时的兜底
-      const outcome = await this.archiveTopicLocked(scopeId, user)
+      const { outcome, last } = await this.archiveTopicLocked(scopeId, user)
       budget.calls -= 1
       if (outcome === 'ok') {
-        this.topicFailures.delete(this.dayKey(scopeId, cursor))
+        this.topicFailures.delete(this.topicFailureKey(scopeId, cursor))
         continue
       }
       if (outcome === 'empty') return false
 
-      // 内容审核拒绝重试无意义，立即跳过；其他错误连续失败到阈值再跳过，
-      // 避免某一天把整个 scope 的积压永久堵住。
-      const key = this.dayKey(scopeId, cursor)
+      // 内容审核拒绝重试无意义，立即跳过；其他错误连续失败到阈值再跳过。
+      // 只跳过这次尝试覆盖的未归档对话，不按天跳过：当天后面本来能归档的
+      // 内容不该被一条坏 topic 连累。
+      const key = this.topicFailureKey(scopeId, cursor)
       const failures = (this.topicFailures.get(key) || 0) + 1
       if (outcome === 'rejected' || failures >= TOPIC_SKIP_AFTER_FAILURES) {
-        await this.skipDay(scopeId, cursor, dayEnd, outcome === 'rejected'
-          ? '内容被模型审核拒绝'
-          : `连续失败 ${failures} 次`)
+        await this.skipTopic(scopeId, last)
         this.topicFailures.delete(key)
         continue
       }

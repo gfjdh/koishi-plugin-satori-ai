@@ -28,6 +28,12 @@ export declare function shouldFilterContent(content: string, blockWords: string[
  * 注意不要把「只剩称呼」的空消息占位符（见 EMPTY_PROMPT）算进来。
  */
 export declare function hasCensorMark(content: string): boolean;
+/**
+ * 去掉标点、符号和空白，用于屏蔽词检查。
+ * “敏 感”“敏-感”“敏·感”这类用间隔符拆开的写法会在原文里躲过 censor，
+ * 去掉这些字符后屏蔽词重新相邻，就能被识别出来。
+ */
+export declare function stripPunctuationAndSpaces(text: string): string;
 export declare function probabilisticCheck(probability: number): boolean;
 export declare function isErrorWithMessage(error: unknown): error is {
     response: any;

@@ -23,7 +23,7 @@ import { handleFavorabilitySystem, inputContentCheck, applyInputCensorPenalty, g
 import { createMiddleware } from './middleware'
 import { extendDatabase, ensureUserExists, updateFavorability, getUser, updateUserLevel, updateUserUsage, consumeVisionUsage } from './database'
 import { Sat, User, FavorabilityConfig, APIConfig, MiddlewareConfig } from './types'
-import { addOutputCensor, buildQuoteNote, filterResponse, hasCensorMark, processPrompt, splitSentences, stripReplyMarker, updateUserPWithTicket } from './utils'
+import { addOutputCensor, buildQuoteNote, filterResponse, hasCensorMark, processPrompt, splitSentences, stripPunctuationAndSpaces, stripReplyMarker, updateUserPWithTicket } from './utils'
 import { MoodManager } from './mood'
 import { buildScheduleText, loadScheduleFile } from './schedule'
 import { CollectedImage, VISION_MAX_IMAGES, buildImageFailureNote, buildVisionPrompt, buildVisionResultNote, collectImages, downloadImageAsDataUrl, isDownloadable } from './vision'
@@ -686,10 +686,14 @@ export class SAT extends Sat {
   // 处理输入
   private async processInput(session: Session, prompt: string) {
     const processedPrompt = processPrompt(prompt, this.config.nick_name_list, [session.selfId])
-    // 敏感词处理
+    // 敏感词处理：先去掉标点、符号和空白再送检，防止“敏 感”“敏-感”这类间隔绕过。
+    // 命中时用规范化后的结果（屏蔽词已被替换成 **，好感度检查靠这个标记）；
+    // 没命中仍用原文，避免正常消息的标点被抹掉。
     let censored = processedPrompt
     if (this.ctx.censor) {
-      censored = await this.ctx.censor.transform(processedPrompt, session)
+      const normalized = stripPunctuationAndSpaces(processedPrompt)
+      const probe = await this.ctx.censor.transform(normalized, session)
+      censored = hasCensorMark(probe) ? probe : processedPrompt
     }
     // 好感度检查
     if (this.config.enable_favorability) {

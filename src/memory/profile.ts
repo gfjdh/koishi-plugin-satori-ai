@@ -8,7 +8,7 @@ import { Granularity, ProfileData, ProfileEntry, SatMemory } from './schema'
 import { parseLlmJson } from './json'
 import { buildProfilePrompt } from './prompts'
 import { applyProfileDelta, sanitizeProfileDelta, ProfileDelta } from './delta'
-import { isRejectedContent } from './reject'
+import { isRefusalContent, isRejectedContent } from './reject'
 import { redactSensitiveText } from './redact'
 
 const logger = new Logger('satori-profile')
@@ -221,15 +221,19 @@ export class ProfileManager {
       buildPrompt(promptEntries, promptInput, this.config.botName), user,
     )
 
-    if (result.error && isRejectedContent(result.content)) {
-      // 内容审核拒绝：同一段文本原样重发没有意义。先用脱敏副本试一次，
-      // 仍被拒就进入冷却，避免每分钟重试一次把调用额度和日志全烧光。
+    let delta = result.error ? null : parseLlmJson<ProfileDelta>(result.content)
+    // 内容审核拒绝，或 HTTP 成功但模型拒答：同一段文本原样重发没有意义。
+    // 先用脱敏副本试一次，仍被拒就进入冷却，避免每分钟重试一次把调用额度和日志全烧光。
+    const needsRedactRetry = result.error
+      ? isRejectedContent(result.content)
+      : (!delta && isRefusalContent(result.content))
+    if (needsRedactRetry) {
       if (redact) {
-        this.cooldown(scopeId, cooldownMs, '脱敏后仍被内容审核拒绝')
+        this.cooldown(scopeId, cooldownMs, result.error ? '脱敏后仍被内容审核拒绝' : '脱敏后仍被模型拒答')
         return 'rejected'
       }
       this.redactScopes.add(scopeId)
-      logger.warn(`画像更新被内容审核拒绝，改用脱敏输入重试 scope=${scopeId}`)
+      logger.warn(`画像更新被拒绝，改用脱敏输入重试 scope=${scopeId}`)
       const [redactedEntries, redactedInput] = this.promptInput(entries, input, true)
       result = await this.api.auxiliaryChat(
         buildPrompt(redactedEntries, redactedInput, this.config.botName), user,
@@ -242,15 +246,15 @@ export class ProfileManager {
         logger.warn(`画像更新失败 scope=${scopeId}: ${result.content}`)
         return 'failed'
       }
+      delta = parseLlmJson<ProfileDelta>(result.content)
     } else if (result.error) {
       logger.warn(`画像更新失败 scope=${scopeId}: ${result.content}`)
       return 'failed'
     }
 
-    const delta = parseLlmJson<ProfileDelta>(result.content)
     if (!delta) {
       logger.warn(`画像 delta 解析失败 scope=${scopeId}: ${result.content?.slice(0, 200)}`)
-      return 'failed'
+      return isRefusalContent(result.content) ? 'rejected' : 'failed'
     }
 
     // 模型偶尔会把“删除/修改说明”写进 content，或对 legacy_portrait 直接改写。

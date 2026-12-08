@@ -47,6 +47,12 @@ tsc
 # Group memory drain test (cursor advances per block, tail not archived early)
 #   node -r esbuild-register external/satori-ai/scripts/test-group-drain.ts
 
+# Topic archive skip test (hot-path failures skip only that topic, new dialogues continue)
+#   node -r esbuild-register external/satori-ai/scripts/test-topic-skip.ts
+
+# Censor input normalization test (punctuation/symbols/whitespace stripped before block-word check)
+#   node -r esbuild-register external/satori-ai/scripts/test-censor-normalize.ts
+
 # Group "省流" digest test (coarse-first selection, proportional summary length)
 #   node -r esbuild-register external/satori-ai/scripts/test-group-digest.ts
 

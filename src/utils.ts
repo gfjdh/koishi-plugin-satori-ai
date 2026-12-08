@@ -167,6 +167,15 @@ export function hasCensorMark(content: string): boolean {
   return /\*\*/.test(content || '')
 }
 
+/**
+ * 去掉标点、符号和空白，用于屏蔽词检查。
+ * “敏 感”“敏-感”“敏·感”这类用间隔符拆开的写法会在原文里躲过 censor，
+ * 去掉这些字符后屏蔽词重新相邻，就能被识别出来。
+ */
+export function stripPunctuationAndSpaces(text: string): string {
+  return (text || '').replace(/[\p{P}\p{S}\p{Cf}\s]/gu, '')
+}
+
 // 随机数生成
 export function probabilisticCheck(probability: number): boolean {
   return Math.random() < probability
@@ -286,7 +295,7 @@ export function filterResponse(
         return part;
       })
       .join('…');
-    working = filtered.replace(/\s+/g, '.');
+    working = filtered.replace(/\s+/g, '…');
     if (!working) {
       working = prompt;
     }

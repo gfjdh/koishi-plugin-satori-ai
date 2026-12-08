@@ -128,7 +128,7 @@ export declare class Summarizer {
     /**
      * 把游标所在自然日内、尚未归档的对话归档为一条 topic 记忆。
      * 超过 MAX_ARCHIVE_DIALOGUES 时只取前 200 条（同一天拆成多块）。
-     * 返回是否真的发起并完成了归档。
+     * 返回结果和本次覆盖的最后一条对话时间，失败时供调用方精确跳过。
      */
     private archiveTopicLocked;
     /**
@@ -143,12 +143,13 @@ export declare class Summarizer {
      * 宁可慢一点，也不能把某天的内容写进别的日期。
      */
     private archiveBlocksLocked;
-    private dayKey;
+    /** 归档失败计数按游标位置区分：游标不动就是同一条 topic 在重试 */
+    private topicFailureKey;
     /**
-     * 跳过游标所在的日子（模型审核拒绝或连续失败）。
-     * 当天还没结束时只跳到本批最后一条对话之后，绝不把游标推到未来。
+     * 跳过一条归档失败的 topic：只把游标推到这次尝试覆盖的最后一条对话之后，
+     * 新对话照常进入下一次归档。不跨过当天剩余内容。
      */
-    private skipDay;
+    private skipTopic;
     /**
      * 按自然日消费积压：每次归档一个日块，直到预算用完。
      * - 全是空白的日期用一次查询跨过去，不逐天循环；
