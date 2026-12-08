@@ -26,17 +26,25 @@ const LEVEL_LABELS: Record<string, string> = {
 /** 日报正文的硬上限；周/月/年报的上限在 report-specs.ts 里 */
 export const DAILY_DIGEST_MAX_CHARS = 1600
 
-/** 「省流 -d/-m/-y」给出的范围；多个单位同时给出时依次往前推 */
+/** 省流至少要有的消息条数：几句话不值得生成一段概要 */
+export const MIN_DIGEST_MESSAGES = 50
+
+/** 「省流 -h/-d/-m/-y」给出的范围；多个单位同时给出时依次往前推 */
 export interface DigestRange {
+  hours?: number
   days?: number
   months?: number
   years?: number
 }
 
+/** 未给范围时，近 10 分钟的发言不作为「上次发言」的起点 */
+export const DIGEST_RECENT_IGNORE_MS = 10 * 60_000
+
 /**
- * 「最近 N 天/月/年」的起点。
- * 天按滚动小时数（-d 5 = 往前 120 小时），月/年按日历（-m 1 是同一个日期上个月，
- * 目标月份没有这一天时取当月最后一天）。多个单位同时给出时累加。
+ * 「最近 N 小时/天/月/年」的起点。
+ * 小时/天按滚动时长（-h 1 = 往前 1 小时，-d 5 = 往前 120 小时），月/年按日历
+ * （-m 1 是同一个日期上个月，目标月份没有这一天时取当月最后一天）。
+ * 多个单位同时给出时累加。
  */
 export function digestRangeStart(now: Date, timezoneOffset: number, range: DigestRange): Date {
   const offsetMs = timezoneOffset * 3_600_000
@@ -45,6 +53,7 @@ export function digestRangeStart(now: Date, timezoneOffset: number, range: Diges
   const years = Math.max(0, Math.floor(range.years || 0))
   const months = Math.max(0, Math.floor(range.months || 0))
   const days = Math.max(0, Math.floor(range.days || 0))
+  const hours = Math.max(0, Math.floor(range.hours || 0))
 
   if (years) local.setUTCFullYear(local.getUTCFullYear() - years)
   if (months) {
@@ -56,13 +65,15 @@ export function digestRangeStart(now: Date, timezoneOffset: number, range: Diges
     local.setUTCDate(Math.min(day, lastDay))
   }
   if (days) local.setUTCDate(local.getUTCDate() - days)
+  if (hours) local.setTime(local.getTime() - hours * 3_600_000)
 
   return new Date(local.getTime() - offsetMs)
 }
 
 export function hasDigestRange(range?: DigestRange): boolean {
   if (!range) return false
-  return (range.days || 0) > 0 || (range.months || 0) > 0 || (range.years || 0) > 0
+  return (range.hours || 0) > 0 || (range.days || 0) > 0
+    || (range.months || 0) > 0 || (range.years || 0) > 0
 }
 
 /** 某个本地日期在指定小时的真正 UTC 时刻 */

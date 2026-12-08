@@ -92,10 +92,19 @@ export class MemoryRepository {
     return row ? new Date(row.createdAt) : null
   }
 
-  /** 某个用户在某个 scope 里的最后一条发言时间（群聊「省流」的起点） */
-  async getLastDialogueByUser(scopeId: string, userId: string, kinds?: string[]): Promise<Date | null> {
+  /**
+   * 某个用户在某个 scope 里的最后一条发言时间（群聊「省流」的起点）。
+   * 传 before 时只看该时刻之前的发言，用来跳过最近一小段时间。
+   */
+  async getLastDialogueByUser(
+    scopeId: string,
+    userId: string,
+    kinds?: string[],
+    before?: Date,
+  ): Promise<Date | null> {
     const query: any = { scopeId, userId }
     if (kinds?.length) query.kind = { $in: kinds }
+    if (before) query.createdAt = { $lt: before }
     const [row] = await this.ctx.database.get('sat_dialogue', query, {
       sort: { createdAt: 'desc' },
       limit: 1,

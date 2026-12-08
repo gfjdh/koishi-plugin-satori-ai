@@ -125,7 +125,12 @@ export declare class MemoryService {
      * 同时出现粗、细两份。最早那个节点可以起点早于用户上次发言——粗粒度
      * 记忆本来就是整段整段的。最后剩下还没归档的消息直接给原文。
      *
-     * 从没在本群说过话时按最近 24 小时算。
+     * 起点会跳过最近 10 分钟的发言：刚连说两句时，最后一条就在眼前，
+     * 按它算起点等于什么都没省。从更早的一条发言算起，这几句仍会作为
+     * 材料的一部分被讲进去。
+     *
+     * 从没在本群说过话时按最近 24 小时算；材料不足 MIN_DIGEST_MESSAGES 条
+     * 且没有归档节点时返回 null，由调用方回「没什么可省流的」。
      */
     buildGroupDigestContext(session: Session, range?: DigestRange): Promise<GroupDigestContext | null>;
     /**

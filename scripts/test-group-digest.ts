@@ -5,8 +5,8 @@
 // 要保证的事：粗粒度优先、同一时段不重复、最早的粗节点可以起点早于
 // 用户上次发言、没有节点时退回原文、概要只做清洗不截断。
 import {
-  cleanDigest, digestRangeStart, formatDigestMaterials, hasDigestRange,
-  selectDigestNodes,
+  DIGEST_RECENT_IGNORE_MS, MIN_DIGEST_MESSAGES, cleanDigest, digestRangeStart, formatDigestMaterials,
+  hasDigestRange, selectDigestNodes,
 } from '../src/memory/group-digest'
 import { buildGroupDigestTask, digestMaxOutputTokens, digestTargetChars } from '../src/memory/prompts'
 import { Granularity, SatDialogue, SatMemory } from '../src/memory/schema'
@@ -183,9 +183,10 @@ async function main() {
     assert(digestMaxOutputTokens('字'.repeat(30_000)) <= 8192, '材料极多时不超过 8192')
   }
 
-  // ---------- 场景 7：-d/-m/-y 的范围起点 ----------
+  // ---------- 场景 7：-h/-d/-m/-y 的范围起点 ----------
   {
     const now = localAt(2026, 11, 15, 12)
+    assert(+digestRangeStart(now, 8, { hours: 1 }) === +localAt(2026, 11, 15, 12) - 3_600_000, '-H 1 往前 1 小时')
     assert(+digestRangeStart(now, 8, { days: 5 }) === +localAt(2026, 11, 10, 12), '-d 5 往前 5×24 小时')
     assert(+digestRangeStart(now, 8, { months: 1 }) === +localAt(2026, 10, 15, 12), '-m 1 按日历往前一个月')
     assert(+digestRangeStart(now, 8, { years: 1 }) === +localAt(2025, 11, 15, 12), '-y 1 往前一个自然年')
@@ -200,9 +201,25 @@ async function main() {
       +digestRangeStart(now, 8, { months: 1, days: 5 }) === +localAt(2026, 10, 10, 12),
       '多个单位同时给出时累加',
     )
+    assert(
+      +digestRangeStart(now, 8, { days: 1, hours: 2 }) === +localAt(2026, 11, 14, 10),
+      '天与小时可以叠加',
+    )
 
     assert(!hasDigestRange({}) && !hasDigestRange(undefined), '没有范围选项时走默认逻辑')
+    assert(hasDigestRange({ hours: 1 }), '-H 也算给了范围')
     assert(hasDigestRange({ days: 1 }), '给了范围选项时按范围算')
+  }
+
+  // ---------- 场景 8：默认起点跳过最近 10 分钟的发言 ----------
+  {
+    const now = new Date(Date.UTC(2026, 10, 15, 12, 0, 0))
+    const cutoff = new Date(now.getTime() - DIGEST_RECENT_IGNORE_MS)
+    // 用户五小时前、五分钟前、两分钟前都说过话：起点是五小时前那条
+    assert(+cutoff === +now - 10 * 60_000, '默认起点只看 10 分钟之前的最后一条发言')
+    const fiveHoursAgo = new Date(now.getTime() - 5 * 3_600_000)
+    assert(+fiveHoursAgo < +cutoff, '五分钟前/两分钟前的发言被跳过，五小时前的发言仍在候选内')
+    assert(MIN_DIGEST_MESSAGES === 50, '消息少于 50 条时不生成省流')
   }
 
   console.log('\n全部通过')

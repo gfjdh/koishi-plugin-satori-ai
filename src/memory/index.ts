@@ -16,7 +16,8 @@ import { Summarizer } from './summarizer'
 import { GroupRecorder } from './group-recorder'
 import { GROUP_KINDS, groupScopeId, isGroupScope } from './group'
 import {
-  DigestParticipant, DigestRange, buildQuoteCandidates, digestRangeStart, formatDigestMaterials,
+  DIGEST_RECENT_IGNORE_MS, DigestParticipant, DigestRange, MIN_DIGEST_MESSAGES,
+  buildQuoteCandidates, digestRangeStart, formatDigestMaterials,
   formatQuoteCandidates, hasDigestRange, resolvePeriodOfKind, resolveReportPeriod, selectDigestNodes,
 } from './group-digest'
 import { GROUP_REPORT_SPECS, GroupReportKind, GroupReportSpec } from './report-specs'
@@ -345,7 +346,12 @@ export class MemoryService {
    * 同时出现粗、细两份。最早那个节点可以起点早于用户上次发言——粗粒度
    * 记忆本来就是整段整段的。最后剩下还没归档的消息直接给原文。
    *
-   * 从没在本群说过话时按最近 24 小时算。
+   * 起点会跳过最近 10 分钟的发言：刚连说两句时，最后一条就在眼前，
+   * 按它算起点等于什么都没省。从更早的一条发言算起，这几句仍会作为
+   * 材料的一部分被讲进去。
+   *
+   * 从没在本群说过话时按最近 24 小时算；材料不足 MIN_DIGEST_MESSAGES 条
+   * 且没有归档节点时返回 null，由调用方回「没什么可省流的」。
    */
   async buildGroupDigestContext(
     session: Session,
@@ -356,12 +362,13 @@ export class MemoryService {
     const scopeId = groupScopeId(channelId)
     const now = new Date()
 
-    // 给了 -d/-m/-y 就用「现在往前推 N」；否则从用户上次在本群发言算起
+    // 给了 -h/-d/-m/-y 就用「现在往前推 N」；否则从用户最近 10 分钟之前的最后一条发言算起
     let from: Date
     if (hasDigestRange(range)) {
       from = digestRangeStart(now, this.config.memory_timezone_offset, range)
     } else {
-      const last = await this.repo.getLastDialogueByUser(scopeId, session.userId, GROUP_KINDS)
+      const cutoff = new Date(now.getTime() - DIGEST_RECENT_IGNORE_MS)
+      const last = await this.repo.getLastDialogueByUser(scopeId, session.userId, GROUP_KINDS, cutoff)
       from = last || new Date(now.getTime() - 24 * 3_600_000)
     }
 
@@ -375,7 +382,8 @@ export class MemoryService {
     const raw = await this.repo.getDialoguesAfter(scopeId, cursor, {
       kinds: GROUP_KINDS,
     })
-    if (!nodes.length && !raw.length) return null
+    // 只有几条消息时没什么可省的；已有归档节点说明材料本身够多，照常生成
+    if (!nodes.length && raw.length < MIN_DIGEST_MESSAGES) return null
 
     const tz = this.config.memory_timezone_offset
     return {

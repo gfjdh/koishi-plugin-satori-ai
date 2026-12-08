@@ -32,8 +32,11 @@ export declare class MemoryRepository {
     }): Promise<SatDialogue[]>;
     /** after < createdAt < before 的最后一条对话时间，用于跳过当天剩余部分 */
     getLastDialogueInRange(scopeId: string, after: Date, before: Date, kinds?: string[]): Promise<Date | null>;
-    /** 某个用户在某个 scope 里的最后一条发言时间（群聊「省流」的起点） */
-    getLastDialogueByUser(scopeId: string, userId: string, kinds?: string[]): Promise<Date | null>;
+    /**
+     * 某个用户在某个 scope 里的最后一条发言时间（群聊「省流」的起点）。
+     * 传 before 时只看该时刻之前的发言，用来跳过最近一小段时间。
+     */
+    getLastDialogueByUser(scopeId: string, userId: string, kinds?: string[], before?: Date): Promise<Date | null>;
     /**
      * 区间内发过言的群友，按发言条数降序。
      * 群日报用它把模型选出的「今日最喜欢」昵称映射回 userId——昵称只在

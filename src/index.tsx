@@ -412,7 +412,9 @@ export class SAT extends Sat {
         return this.memoryService.view(scopeId)
       })
 
-    ctx.command('省流', '省流：总结群聊；可加 -d 天 / -m 月 / -y 年 指定范围', { authority: 1 })
+    // 不能用 -h：help 插件给每个指令都加了 `-h, --help`
+    ctx.command('省流', '省流：总结群聊；可加 -H 小时 / -d 天 / -m 月 / -y 年 指定范围', { authority: 1 })
+      .option('hours', '-H <hours:number> 最近多少小时')
       .option('days', '-d <days:number> 最近多少天')
       .option('months', '-m <months:number> 最近多少个月')
       .option('years', '-y <years:number> 最近多少年')
