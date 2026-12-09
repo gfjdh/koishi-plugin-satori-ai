@@ -10,7 +10,7 @@ import { Heartbeat } from './heartbeat'
 import { Migrator } from './migrate'
 import { ProfileManager } from './profile'
 import { MemoryRepository } from './repository'
-import { SatReport, extendMemoryDatabase } from './schema'
+import { SatReport, extendMemoryDatabase, Granularity } from './schema'
 import { ShortTermMemory } from './short-term'
 import { Summarizer } from './summarizer'
 import { GroupRecorder } from './group-recorder'
@@ -422,11 +422,15 @@ export class MemoryService {
     const last = await this.repo.getDailyDigestAt(scopeId)
     const from = period.from
 
+    // 日报只用话题级记忆：日总结要到 04:00 才闭合，00:10 生成日报时用不到；
+    // 补跑时也不能拿前一天的日总结凑数，它是压缩过的，会丢掉报告需要的细节。
+    const levels: Granularity[] = period.kind === 'daily' ? ['topic'] : spec.levels
+
     const { nodes, cursor } = await selectDigestNodes(
       from,
       period.to,
       (level, after, to) => this.repo.getMemoriesInRange(scopeId, level, after, to),
-      spec.levels,
+      levels,
     )
 
     // 多取一条用来判断是否被上限截断。截断时保留最近的若干条：

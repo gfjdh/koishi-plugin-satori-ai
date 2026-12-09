@@ -9,6 +9,8 @@ export declare class APIClient {
     chat(user: User, messages: Sat.Msg[], options?: {
         maxOutputTokens?: number;
         disableThinking?: boolean;
+        maxRetries?: number;
+        retryDelayMs?: number;
     }): Promise<{
         content: string;
         error: boolean;

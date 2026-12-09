@@ -62,6 +62,8 @@ export declare class SAT extends Sat {
         preserveFormatting?: boolean;
         disableThinking?: boolean;
         allowSilence?: boolean;
+        maxRetries?: number;
+        retryDelayMs?: number;
     }): Promise<{
         content: string;
         error: boolean;

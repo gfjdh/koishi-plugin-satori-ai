@@ -41,7 +41,7 @@ export class APIClient {
   public async chat(
     user: User,
     messages: Sat.Msg[],
-    options: { maxOutputTokens?: number; disableThinking?: boolean } = {},
+    options: { maxOutputTokens?: number; disableThinking?: boolean; maxRetries?: number; retryDelayMs?: number } = {},
   ): Promise<{content:string, error: boolean, reasoning_content?: string}> {
     // if(user.userid == 'Alice') return { content: '<p>(系统)这是一个测试句子。这个句子稍长一些，包含多个标点符号！这是一个特别长的句子，需要超过最大长度限制的句子应该被保留原样，但这种情况在实际使用中应该尽量避免。最后？这是一个需要合并的短句！;</p>',
     //    error: false, reasoning_content: '(测试111111111111111111111111111111111111111111111111111111111111111555555555555)（测试2）' }
@@ -92,7 +92,10 @@ export class APIClient {
     const payload = this.createPayload(messages, modle, thinkingType, options.maxOutputTokens)
     for (let i = 0; i < keys.length; i++) {
       try {
-        return await this.tryRequest(baseURL, payload, keys, options.maxOutputTokens)
+        return await this.tryRequest(baseURL, payload, keys, options.maxOutputTokens, {
+          maxRetries: options.maxRetries,
+          retryDelayMs: options.retryDelayMs,
+        })
       } catch (error) {
         if (i == keys.length - 1) {
           return this.handleAPIError(error)
@@ -362,13 +365,20 @@ export class APIClient {
     payload: Payload,
     keys: string[],
     maxOutputTokens?: number,
+    retry: { maxRetries?: number; retryDelayMs?: number } = {},
   ): Promise<{ content: string; error: boolean; reasoning_content?: string }> {
     const url = `${trimSlash(URL)}/chat/completions`
     const headers = this.createHeaders(keys)
     const limit = maxOutputTokens || this.config.max_output_tokens
 
+    // 群日报这类长任务需要熬过上游几分钟的 429 拥堵，按调用方要求单独放宽；
+    // 普通聊天沿用配置里的 maxRetryTimes，避免一次对话卡上几十分钟。
+    const maxRetries = Math.max(0, retry.maxRetries ?? Math.max(1, this.config.maxRetryTimes) - 1)
+    const maxAttempts = maxRetries + 1
+    const delayMs = Math.max(0, retry.retryDelayMs ?? this.config.retry_delay_time ?? 5000)
+
     let content: string
-    for (let i = 1; i <= this.config.maxRetryTimes; i++) {
+    for (let i = 1; i <= maxAttempts; i++) {
       try {
         let result = await this.sendChat(url, payload, headers)
         // 思考模式下模型偶尔把正文留在 reasoning_content 里，content 为空。
@@ -389,16 +399,16 @@ export class APIClient {
         }
         if (result.completion_tokens > limit) {
           logger.warn('返回内容过长导致被截断')
+          if (i < maxAttempts) await new Promise(resolve => setTimeout(resolve, delayMs))
           continue
         }
         return { content: content, error: false , reasoning_content: reasoning_content}
       } catch (error) {
-        if (i == this.config.maxRetryTimes) {
+        if (i == maxAttempts) {
           return this.handleAPIError(error)
         }
-        //等待后重试
-        await new Promise(resolve => setTimeout(resolve, this.config.retry_delay_time || 5000))
-        logger.warn(`API请求失败(${error})，重试(第${i}次)中...`)
+        logger.warn(`API请求失败(${error})，${Math.round(delayMs / 1000)}秒后重试(第${i}次)中...`)
+        await new Promise(resolve => setTimeout(resolve, delayMs))
         continue
       }
     }

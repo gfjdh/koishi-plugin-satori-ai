@@ -843,7 +843,14 @@ export class SAT extends Sat {
     messages: Sat.Msg[],
     prompt: string,
     session?: Session,
-    options: { maxOutputTokens?: number; preserveFormatting?: boolean; disableThinking?: boolean; allowSilence?: boolean } = {},
+    options: {
+      maxOutputTokens?: number
+      preserveFormatting?: boolean
+      disableThinking?: boolean
+      allowSilence?: boolean
+      maxRetries?: number
+      retryDelayMs?: number
+    } = {},
   ): Promise<{ content: string; error: boolean; reasoning_content?: string; silenceMinutes?: number }> {
     const hasTicket = user?.items?.['地灵殿通行证']?.description && user.items['地灵殿通行证'].description === 'on'
     const maxLength = hasTicket ? user?.items?.['地灵殿通行证']?.metadata?.use_not_reasoner_LLM_length : this.config.use_not_reasoner_LLM_length
@@ -1450,6 +1457,9 @@ export class SAT extends Sat {
       maxOutputTokens: context.spec.maxOutputTokens,
       preserveFormatting: true,
       disableThinking: true,
+      // 上游 429 拥堵可能持续数分钟，日报请求按分钟级重试，避免整期作废
+      maxRetries: 60,
+      retryDelayMs: 60_000,
     })
     if (response.error) return `群${context.spec.title}生成失败了，稍后再试。`
 
