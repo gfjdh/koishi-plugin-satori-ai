@@ -227,6 +227,8 @@ export declare namespace Sat {
         profile_max_entries: number;
         profile_context_entries: number;
         profile_update_window_days: number;
+        group_profile_context_chars: number;
+        group_profile_category_shares: Record<string, number>;
         enable_reasoner_like: boolean;
         max_usage: number[];
         max_vision_usage: number[];

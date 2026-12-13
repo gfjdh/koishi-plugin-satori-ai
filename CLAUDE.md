@@ -79,6 +79,10 @@ tsc
 # Profile entry rendering test (group "member:昵称" keys must keep the nickname)
 #   node -r esbuild-register external/satori-ai/scripts/test-profile-render.ts
 
+# Profile compaction/selection test (category normalization, numbered-key merge,
+# category shares, active-member ordering)
+#   node -r esbuild-register external/satori-ai/scripts/test-profile-compact.ts
+
 # Repository transaction serialization test (SQLite rejects concurrent transactions)
 #   node -r esbuild-register external/satori-ai/scripts/test-repository-transact.ts
 ```

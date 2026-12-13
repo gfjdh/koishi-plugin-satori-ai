@@ -148,6 +148,30 @@ export class MemoryRepository {
   }
 
   /**
+   * 区间内每个昵称的发言条数，按条数降序。
+   * 群画像用它给「活跃群友」排序；只统计群友发言，不统计机器人。
+   * 用 SQL GROUP BY 聚合，避免把几万条原始消息读进内存。
+   */
+  async getDialogueUsernameCounts(
+    scopeId: string,
+    after: Date,
+    before: Date = new Date(),
+  ): Promise<{ username: string, count: number }[]> {
+    const rows = await this.ctx.database
+      .select('sat_dialogue', {
+        scopeId,
+        createdAt: { $gt: after, $lte: before },
+        kind: GROUP_MEMBER_KIND,
+      })
+      .groupBy(['username'], { count: row => $.sum(1) })
+      .execute()
+    return rows
+      .filter(row => !!row.username)
+      .map(row => ({ username: row.username, count: row.count }))
+      .sort((a, b) => b.count - a.count)
+  }
+
+  /**
    * 最近 24 小时每小时的群消息条数（按本地小时分桶，索引 0-23）。
    * 报告头部的「24h 活跃轨迹」用它画柱状图。
    */

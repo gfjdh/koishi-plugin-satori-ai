@@ -10,6 +10,10 @@ import { buildProfilePrompt } from './prompts'
 import { applyProfileDelta, sanitizeProfileDelta, ProfileDelta } from './delta'
 import { isRefusalContent, isRejectedContent } from './reject'
 import { redactSensitiveText } from './redact'
+import {
+  compactProfileEntries, CompactProfileOptions, compareProfileEntries,
+  mergeProfileContent, truncateProfileContent,
+} from './compact'
 
 const logger = new Logger('satori-profile')
 
@@ -47,8 +51,102 @@ export function displayProfileContent(
   const colon = (entry.key || '').indexOf(':')
   if (colon < 0) return content
   const name = entry.key.slice(colon + 1).trim()
-  if (!name || content.startsWith(name)) return content
+  const compactName = name.replace(/\s+/g, '')
+  if (!name || content.startsWith(name) || (compactName && content.startsWith(compactName))) return content
   return `${name}：${content}`
+}
+
+/** 昵称只保留文字和数字：群名片常带空格、标点、emoji、括号备注或状态后缀。 */
+function normalizeProfileName(name: string): string {
+  return (name || '')
+    .replace(/[（(][^（）()]*[）)]\s*$/, '')
+    .replace(/[\s\p{P}\p{S}]+/gu, '')
+}
+
+/** 去掉群名片里的状态后缀：括号备注、“回应了…”、“说:…”、冒号后的内容。 */
+function stripMemberDecoration(name: string): string {
+  return (name || '')
+    .replace(/[（(][^（）()]*[）)]\s*$/, '')
+    .replace(/[（(][^（）()]*$/, '')
+    .replace(/(?:回应了|回复了|return了).*$/, '')
+    .replace(/(?:说|表示|称)[:：].*$/, '')
+    .replace(/[：:].*$/, '')
+    .trim()
+}
+
+function displayMemberName(name: string): string {
+  return stripMemberDecoration(name)
+}
+
+/** 群名片的稳定身份：去掉状态后缀后再去掉空白/标点/符号。 */
+function memberBaseName(name: string): string {
+  return normalizeProfileName(stripMemberDecoration(name))
+}
+
+/** 去掉 member 正文开头重复的昵称，只留下特征本身。 */
+function stripMemberContentPrefix(entry: ProfileEntry): string {
+  const text = (entry.content || '').trim()
+  const colon = (entry.key || '').indexOf(':')
+  const keyName = colon >= 0 ? entry.key.slice(colon + 1).trim() : ''
+  const names = [keyName, displayMemberName(keyName)].filter(Boolean)
+  for (const name of names) {
+    if (text.startsWith(`${name}：`) || text.startsWith(`${name}:`)) {
+      return text.slice(name.length + 1).trim()
+    }
+  }
+  return text
+}
+
+/**
+ * 把 member 条目归到某个群友名下。优先完全匹配；否则取最短的前缀匹配
+ * （「古明地恋蔷薇计数12月8日」归到「古明地恋」，而不是「古明地恋之影」）。
+ */
+function matchMemberName(entry: ProfileEntry, counts: Map<string, number>): string {
+  const colon = (entry.key || '').indexOf(':')
+  const rawName = colon >= 0 ? entry.key.slice(colon + 1).trim() : (entry.key || '').trim()
+  const name = normalizeProfileName(rawName)
+  if (!name) return rawName
+  let best: string | null = null
+  let bestLength = Infinity
+  for (const username of counts.keys()) {
+    const other = normalizeProfileName(username)
+    if (!other) continue
+    if (other === name) return username
+    if (Math.min(name.length, other.length) >= 2
+      && (other.startsWith(name) || name.startsWith(other))) {
+      // 取「去掉状态后缀后最短」的候选：薯饼 → 薯饼说:…（base 薯饼），
+      // 而不是 薯饼喜欢你（base 薯饼喜欢你）。
+      const length = memberBaseName(username).length
+      if (length < bestLength) {
+        best = username
+        bestLength = length
+      }
+    }
+  }
+  return best || rawName
+}
+
+/** member 条目的近期活跃度：昵称与发言记录里的用户名做前缀匹配，取最大计数。 */
+function memberActivity(entry: ProfileEntry, counts: Map<string, number>): number {
+  const colon = (entry.key || '').indexOf(':')
+  if (colon < 0) return 0
+  const name = normalizeProfileName(entry.key.slice(colon + 1))
+  if (!name) return 0
+  let best = 0
+  for (const [username, count] of counts) {
+    const other = normalizeProfileName(username)
+    if (!other) continue
+    if (other === name) {
+      best = Math.max(best, count)
+      continue
+    }
+    // 单字昵称只认完全匹配，避免「甲」匹配到所有以甲开头的名字
+    if (Math.min(name.length, other.length) >= 2
+      && (other.startsWith(name) || name.startsWith(other))) {
+      best = Math.max(best, count)
+    }
+  }
+  return best
 }
 
 export interface ProfileConfig {
@@ -75,6 +173,21 @@ export interface ProfileConfig {
   subjectLabel?: string
   /** 记忆里状态字段的名称（“用户状态”/“群状态”） */
   stateLabel?: string
+
+  /** 注入系统提示的总字数预算；设置后按 categoryShares 分配，未设置时沿用 contextEntries 条数 */
+  contextChars?: number
+  /** 各类别占 contextChars 的百分比；未列出的类别不分配预算 */
+  categoryShares?: Record<string, number>
+  /** 写入侧每类条数上限；超出按 importance/updatedAt 淘汰 */
+  categoryCaps?: Record<string, number>
+  /** 写入侧单条内容上限（字），默认 500 */
+  entryMaxChars?: number
+  /** 展示侧单条内容上限（字），默认不限制 */
+  displayMaxChars?: number
+  /** 是否按近 N 天发言数给 member 条目排序（群画像用） */
+  activityRanking?: boolean
+  activityWindowDays?: number
+  activityCacheMs?: number
 }
 
 export class ProfileManager {
@@ -82,6 +195,8 @@ export class ProfileManager {
   private redactScopes = new Set<string>()
   /** 审核拒绝后的冷却截止时刻（内存态，重启后重新探测一次） */
   private cooldownUntil = new Map<string, number>()
+  /** 群友活跃度缓存：每次注入都查一遍 30 天发言数太重，按群缓存十分钟 */
+  private activityCache = new Map<string, { at: number, counts: Map<string, number> }>()
 
   constructor(
     private ctx: Context,
@@ -208,7 +323,9 @@ export class ProfileManager {
      *  回填每个 scope 只走一次，成功即写 backfilledAt。 */
     options: { skipNewMemoryGate?: boolean } = {},
   ): Promise<ProfileOutcome> {
-    const entries = existing?.entries || []
+    // 先压缩存量：旧画像可能已经有几百条重复/编号条目，直接塞进提示词
+    // 既贵又会让模型继续照着旧结构写。压缩不落库，成功更新时随结果一起写回。
+    const entries = this.compactEntries(existing?.entries || [])
     if (!options.skipNewMemoryGate && !(await this.hasNewMemorySinceLastUpdate(scopeId, existing))) {
       logger.debug(`画像没有新归档可吃，跳过 scope=${scopeId}`)
       return 'skipped'
@@ -265,7 +382,20 @@ export class ProfileManager {
     }
 
     const stamp = new Date().toISOString()
-    const next = applyProfileDelta(entries, cleanDelta, stamp, this.config.maxEntries)
+    const applied = this.compactEntries(
+      applyProfileDelta(entries, cleanDelta, stamp, this.config.maxEntries),
+    )
+    // 写入侧也按群名片归并 member 条目：否则同一人的
+    // member:甲、member:甲课堂整活、member:甲考试… 会一直留在库里，
+    // 每次更新都作为输入，模型也会继续照着旧结构写。
+    const grouped = this.config.activityRanking
+      ? this.groupMemberEntries(
+        applied,
+        await this.getMemberActivity(scopeId),
+        this.config.entryMaxChars ?? 500,
+      )
+      : applied
+    const next = this.compactEntries(grouped)
     // 保留 backfilledAt 等既有字段，避免普通日更新把它冲掉
     const data: ProfileData = { ...(existing || {}), entries: next, lastSummarizedAt: stamp, ...extra }
     await this.repo.saveProfile(scopeId, data)
@@ -305,12 +435,11 @@ export class ProfileManager {
   async getContext(scopeId: string): Promise<string> {
     if (!this.config.enabled) return ''
     const profile = await this.repo.getProfile(scopeId)
-    const entries = profile?.data?.entries || []
+    const entries = this.compactEntries(profile?.data?.entries || [])
     if (!entries.length) return ''
 
-    const selected = [...entries]
-      .sort((a, b) => b.importance - a.importance || b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, this.config.contextEntries)
+    const selected = await this.selectContextEntries(scopeId, entries)
+    if (!selected.length) return ''
 
     const grouped = new Map<string, string[]>()
     const labels = this.config.categoryLabels || CATEGORY_LABELS
@@ -318,7 +447,7 @@ export class ProfileManager {
     for (const entry of selected) {
       const category = labels[entry.category] ? entry.category : 'fact'
       const list = grouped.get(category) || []
-      list.push(displayProfileContent(entry, this.config.nameKeyCategories))
+      list.push(this.displayContent(entry))
       grouped.set(category, list)
     }
 
@@ -334,6 +463,191 @@ export class ProfileManager {
     return `${title}{\n${lines.join('\n')}\n}\n`
   }
 
+  private compactOptions(): CompactProfileOptions {
+    return {
+      categoryCaps: this.config.categoryCaps,
+      maxContentChars: this.config.entryMaxChars ?? 500,
+    }
+  }
+
+  private compactEntries(entries: ProfileEntry[]): ProfileEntry[] {
+    return this.filterBotMembers(compactProfileEntries(entries, this.compactOptions()))
+  }
+
+  /** 群画像里不该出现机器人自己：人设提示词已经描述了她，把她列成
+   *  「活跃群友」既占预算又会让模型把自己的发言当成群友信息。 */
+  private filterBotMembers(entries: ProfileEntry[]): ProfileEntry[] {
+    const bot = normalizeProfileName(this.config.botName || '')
+    if (!bot) return entries
+    return entries.filter((entry) => {
+      if (entry.category !== 'member') return true
+      const colon = entry.key.indexOf(':')
+      const name = colon >= 0 ? entry.key.slice(colon + 1) : entry.key
+      return memberBaseName(name) !== bot
+    })
+  }
+
+  private displayContent(entry: ProfileEntry): string {
+    const content = displayProfileContent(entry, this.config.nameKeyCategories)
+    const max = this.config.displayMaxChars
+    return max && max > 0 ? truncateProfileContent(content, max) : content
+  }
+
+  /**
+   * 选注入条目。配置了 contextChars + categoryShares 时按类别占比分配字数；
+   * 否则沿用旧的「按 importance/updatedAt 取前 N 条」。
+   */
+  private async selectContextEntries(
+    scopeId: string,
+    entries: ProfileEntry[],
+  ): Promise<ProfileEntry[]> {
+    const shares = this.config.categoryShares
+    const totalChars = this.config.contextChars
+    if (!shares || !totalChars) {
+      return [...entries]
+        .sort(compareProfileEntries)
+        .slice(0, this.config.contextEntries)
+    }
+
+    const labels = this.config.categoryLabels || CATEGORY_LABELS
+    const order = this.config.categoryOrder || CATEGORY_ORDER
+    const activity = await this.getMemberActivity(scopeId)
+    // 同一个人可能有 member:甲、member:甲课堂整活、member:甲考试… 多条；
+    // 注入前按群名片归并，避免一个人的流水账占掉整段活跃群友。
+    const byCategory = new Map<string, ProfileEntry[]>()
+    for (const entry of this.filterBotMembers(this.groupMemberEntries(entries, activity))) {
+      const category = labels[entry.category] ? entry.category : 'fact'
+      const list = byCategory.get(category) || []
+      list.push(entry)
+      byCategory.set(category, list)
+    }
+
+    for (const [category, list] of byCategory) {
+      list.sort((a, b) => {
+        if (category === 'member') {
+          const diff = memberActivity(b, activity) - memberActivity(a, activity)
+          if (diff) return diff
+        }
+        return compareProfileEntries(a, b)
+      })
+    }
+
+    const selected: ProfileEntry[] = []
+    const used = new Set<ProfileEntry>()
+    const cost = (entry: ProfileEntry) => this.displayContent(entry).length + 2
+    const fill = (list: ProfileEntry[] | undefined, budget: number) => {
+      let spent = 0
+      for (const entry of list || []) {
+        if (used.has(entry)) continue
+        const value = cost(entry)
+        if (value > budget - spent) continue
+        selected.push(entry)
+        used.add(entry)
+        spent += value
+      }
+      return spent
+    }
+
+    // 配置里的占比之和超过 100 时按比例缩小，避免注入字数超过总预算
+    const shareTotal = order.reduce((sum, category) => sum + (shares[category] ?? 0), 0)
+    const scale = shareTotal > 100 ? 100 / shareTotal : 1
+
+    // 第一轮：按类别占比分配
+    let remaining = totalChars
+    for (const category of order) {
+      const share = shares[category] ?? 0
+      if (share <= 0) continue
+      remaining -= fill(byCategory.get(category), Math.floor(totalChars * share * scale / 100))
+    }
+
+    // 第二轮：没用完的预算按 order 回补，活跃群友优先
+    for (const category of order) {
+      if (remaining <= 0) break
+      if (!(shares[category] > 0)) continue
+      remaining -= fill(byCategory.get(category), remaining)
+    }
+
+    // 某个类别只有超长条目时，至少保留第一条，避免整类消失
+    for (const category of order) {
+      if (!(shares[category] > 0)) continue
+      if (selected.some(entry => entry.category === category)) continue
+      const first = (byCategory.get(category) || []).find(entry => !used.has(entry))
+      if (!first) continue
+      selected.push(first)
+      used.add(first)
+    }
+
+    return selected
+  }
+
+  /**
+   * 把同一群友的多条 member 条目合并成一条。只在有活跃度数据时做：
+   * 没有群名片就无法判断「古明地恋」和「古明地恋之影」是不是同一人。
+   */
+  private groupMemberEntries(
+    entries: ProfileEntry[],
+    counts: Map<string, number>,
+    maxChars = this.config.displayMaxChars ?? 300,
+  ): ProfileEntry[] {
+    if (!counts.size) return entries
+    const members = entries.filter(entry => entry.category === 'member')
+    if (!members.length) return entries
+    const groups = new Map<string, { name: string, list: ProfileEntry[] }>()
+    for (const entry of members) {
+      const matched = matchMemberName(entry, counts)
+      const key = memberBaseName(matched) || normalizeProfileName(matched)
+      const group = groups.get(key) || { name: matched, list: [] }
+      // 同一个人的多个群名片变体里，展示名取最短的那个
+      if (displayMemberName(matched).length < displayMemberName(group.name).length) {
+        group.name = matched
+      }
+      group.list.push(entry)
+      groups.set(key, group)
+    }
+
+    const result = entries.filter(entry => entry.category !== 'member')
+    for (const { name, list } of groups.values()) {
+      const sorted = [...list].sort(compareProfileEntries)
+      const display = displayMemberName(name) || name
+      let content = ''
+      for (const entry of sorted) {
+        const body = stripMemberContentPrefix(entry)
+        content = mergeProfileContent(content, body, maxChars)
+      }
+      result.push({
+        ...sorted[0],
+        key: `member:${display}`,
+        category: 'member',
+        content: content.startsWith(display) ? content : `${display}：${content}`,
+        importance: Math.max(...list.map(entry => entry.importance)),
+        updatedAt: list.map(entry => entry.updatedAt).sort().pop() || sorted[0].updatedAt,
+      })
+    }
+    return result
+  }
+
+  /** 群友近 N 天发言数；没有 repo 方法（测试替身）或查询失败时返回空表。 */
+  private async getMemberActivity(scopeId: string): Promise<Map<string, number>> {
+    if (!this.config.activityRanking) return new Map()
+    const ttl = this.config.activityCacheMs ?? 10 * 60_000
+    const cached = this.activityCache.get(scopeId)
+    if (cached && this.now() - cached.at < ttl) return cached.counts
+    const query = (this.repo as any).getDialogueUsernameCounts
+    if (typeof query !== 'function') return new Map()
+    const days = this.config.activityWindowDays ?? 30
+    const since = new Date(this.now() - days * 86_400_000)
+    let counts = new Map<string, number>()
+    try {
+      const rows: { username: string, count: number }[] = await query.call(this.repo, scopeId, since)
+      counts = new Map(rows.filter(row => row.username).map(row => [row.username, row.count]))
+      this.activityCache.set(scopeId, { at: this.now(), counts })
+    } catch (error) {
+      // 查询失败不缓存，下一次注入时重试；排序退回 importance。
+      logger.warn(`群画像活跃度查询失败 scope=${scopeId}: ${error}`)
+    }
+    return counts
+  }
+
   async has(scopeId: string): Promise<boolean> {
     const profile = await this.repo.getProfile(scopeId)
     return !!profile?.data?.entries?.length
@@ -342,12 +656,19 @@ export class ProfileManager {
   async formatById(scopeId: string): Promise<string> {
     if (!this.config.enabled) return '当前未启用用户画像功能'
     const profile = await this.repo.getProfile(scopeId)
-    const entries = profile?.data?.entries || []
+    const entries = this.compactEntries(profile?.data?.entries || [])
     const labels = this.config.categoryLabels || CATEGORY_LABELS
+    const order = this.config.categoryOrder || CATEGORY_ORDER
     const subject = this.config.subjectLabel || '用户'
     if (!entries.length) return `${subject}${scopeId}没有画像`
-    const lines = entries.map(entry =>
-      `- [${labels[entry.category] || entry.category}] ${displayProfileContent(entry, this.config.nameKeyCategories)}`)
+    const rank = (category: string) => {
+      const index = order.indexOf(category)
+      return index < 0 ? order.length : index
+    }
+    const lines = [...entries]
+      .sort((a, b) => rank(a.category) - rank(b.category) || compareProfileEntries(a, b))
+      .map(entry =>
+        `- [${labels[entry.category] || entry.category}] ${this.displayContent(entry)}`)
     return `以下是${subject}${scopeId}的画像：{\n${lines.join('\n')}\n}`
   }
 }

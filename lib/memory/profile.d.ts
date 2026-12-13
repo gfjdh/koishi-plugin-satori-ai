@@ -43,6 +43,20 @@ export interface ProfileConfig {
     subjectLabel?: string;
     /** 记忆里状态字段的名称（“用户状态”/“群状态”） */
     stateLabel?: string;
+    /** 注入系统提示的总字数预算；设置后按 categoryShares 分配，未设置时沿用 contextEntries 条数 */
+    contextChars?: number;
+    /** 各类别占 contextChars 的百分比；未列出的类别不分配预算 */
+    categoryShares?: Record<string, number>;
+    /** 写入侧每类条数上限；超出按 importance/updatedAt 淘汰 */
+    categoryCaps?: Record<string, number>;
+    /** 写入侧单条内容上限（字），默认 500 */
+    entryMaxChars?: number;
+    /** 展示侧单条内容上限（字），默认不限制 */
+    displayMaxChars?: number;
+    /** 是否按近 N 天发言数给 member 条目排序（群画像用） */
+    activityRanking?: boolean;
+    activityWindowDays?: number;
+    activityCacheMs?: number;
 }
 export declare class ProfileManager {
     private ctx;
@@ -55,6 +69,8 @@ export declare class ProfileManager {
     private redactScopes;
     /** 审核拒绝后的冷却截止时刻（内存态，重启后重新探测一次） */
     private cooldownUntil;
+    /** 群友活跃度缓存：每次注入都查一遍 30 天发言数太重，按群缓存十分钟 */
+    private activityCache;
     constructor(ctx: Context, repo: MemoryRepository, api: APIClient, config: ProfileConfig, 
     /** 可注入的时钟，便于测试冷却窗口 */
     now?: () => number);
@@ -87,6 +103,24 @@ export declare class ProfileManager {
     /** 未配置 requireNewMemoryOf 时恒为真；群画像要求上次更新之后确实有新归档块 */
     private hasNewMemorySinceLastUpdate;
     getContext(scopeId: string): Promise<string>;
+    private compactOptions;
+    private compactEntries;
+    /** 群画像里不该出现机器人自己：人设提示词已经描述了她，把她列成
+     *  「活跃群友」既占预算又会让模型把自己的发言当成群友信息。 */
+    private filterBotMembers;
+    private displayContent;
+    /**
+     * 选注入条目。配置了 contextChars + categoryShares 时按类别占比分配字数；
+     * 否则沿用旧的「按 importance/updatedAt 取前 N 条」。
+     */
+    private selectContextEntries;
+    /**
+     * 把同一群友的多条 member 条目合并成一条。只在有活跃度数据时做：
+     * 没有群名片就无法判断「古明地恋」和「古明地恋之影」是不是同一人。
+     */
+    private groupMemberEntries;
+    /** 群友近 N 天发言数；没有 repo 方法（测试替身）或查询失败时返回空表。 */
+    private getMemberActivity;
     has(scopeId: string): Promise<boolean>;
     formatById(scopeId: string): Promise<string>;
 }

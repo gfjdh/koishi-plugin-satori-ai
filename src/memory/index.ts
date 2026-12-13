@@ -62,6 +62,10 @@ export interface MemoryServiceConfig extends MemoryConfig {
   profile_max_entries: number
   profile_context_entries: number
   profile_update_window_days: number
+  /** 群画像注入的字数预算；0 表示沿用 profile_context_entries */
+  group_profile_context_chars: number
+  /** 群画像各类别占注入预算的百分比 */
+  group_profile_category_shares: Record<string, number>
 }
 
 export interface TurnResponse {
@@ -152,6 +156,24 @@ export class MemoryService {
       contextTitle: '以下是这个群的补充信息：',
       subjectLabel: '群',
       stateLabel: '群状态',
+      // 注入侧：按类别占比分配字数，活跃群友排第一
+      contextChars: config.group_profile_context_chars,
+      categoryShares: config.group_profile_category_shares,
+      displayMaxChars: 300,
+      activityRanking: true,
+      activityWindowDays: 30,
+      activityCacheMs: 10 * 60_000,
+      // 写入侧：每类保留的条目上限。显示只用其中很少一部分，留 4~5 倍
+      // 供轮换即可；再多的低重要度条目只会让每次画像更新的提示词膨胀。
+      categoryCaps: {
+        member: 80,
+        topic: 120,
+        relationship: 20,
+        identity: 5,
+        requirement: 5,
+        fact: 20,
+      },
+      entryMaxChars: 500,
     })
     this.groupRecorder = new GroupRecorder(ctx, this.repo, {
       enabled: config.enable_group_memory,

@@ -48,6 +48,15 @@ export declare class MemoryRepository {
         count: number;
     }[]>;
     /**
+     * 区间内每个昵称的发言条数，按条数降序。
+     * 群画像用它给「活跃群友」排序；只统计群友发言，不统计机器人。
+     * 用 SQL GROUP BY 聚合，避免把几万条原始消息读进内存。
+     */
+    getDialogueUsernameCounts(scopeId: string, after: Date, before?: Date): Promise<{
+        username: string;
+        count: number;
+    }[]>;
+    /**
      * 最近 24 小时每小时的群消息条数（按本地小时分桶，索引 0-23）。
      * 报告头部的「24h 活跃轨迹」用它画柱状图。
      */

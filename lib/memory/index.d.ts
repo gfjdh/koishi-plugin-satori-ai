@@ -33,6 +33,10 @@ export interface MemoryServiceConfig extends MemoryConfig {
     profile_max_entries: number;
     profile_context_entries: number;
     profile_update_window_days: number;
+    /** 群画像注入的字数预算；0 表示沿用 profile_context_entries */
+    group_profile_context_chars: number;
+    /** 群画像各类别占注入预算的百分比 */
+    group_profile_category_shares: Record<string, number>;
 }
 export interface TurnResponse {
     content: string;

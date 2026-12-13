@@ -41,7 +41,7 @@ export const GROUP_CATEGORY_LABELS: Record<string, string> = {
   fact: '其他',
 }
 
-export const GROUP_CATEGORY_ORDER = ['identity', 'member', 'relationship', 'topic', 'requirement', 'fact']
+export const GROUP_CATEGORY_ORDER = ['member', 'identity', 'relationship', 'topic', 'requirement', 'fact']
 
 /**
  * 群记忆每一层的 summary 上限（topic 归档与 day/week/month/season/year 汇总共用）。
@@ -334,8 +334,20 @@ export function buildGroupProfilePrompt(
   botName?: string,
 ): { role: string; content: string }[] {
   const bot = resolveBotName(botName)
+  const grouped = new Map<string, ProfileEntry[]>()
+  for (const entry of existing) {
+    const category = GROUP_CATEGORY_LABELS[entry.category] ? entry.category : 'fact'
+    const list = grouped.get(category) || []
+    list.push(entry)
+    grouped.set(category, list)
+  }
   const existingText = existing.length
-    ? existing.map(entry => `- [${entry.key}] (${entry.category}, 重要度${entry.importance}) ${entry.content}`).join('\n')
+    ? GROUP_CATEGORY_ORDER.map((category) => {
+      const list = grouped.get(category)
+      if (!list?.length) return ''
+      return `【${GROUP_CATEGORY_LABELS[category]}】\n`
+        + list.map(entry => `- [${entry.key}] (重要度${entry.importance}) ${entry.content}`).join('\n')
+    }).filter(Boolean).join('\n')
     : '（暂无）'
 
   return [{
@@ -351,14 +363,17 @@ ${existingText}
 ${input}
 
 要求：
-· 只输出增量，不要重复已有条目里已经包含的信息。
-· key 使用简短稳定的标识：群友用 "member:昵称"，长期话题用 "topic:主题"，同一语义必须始终使用同一个 key。
-· member 类条目的 content 要以昵称开头（如“清水尚辉：负责…”），和 key 里的昵称保持一致，这样脱离 key 也知道写的是谁。
+· 只输出增量，不要重复已有条目里已经包含的信息；新材料只是已有条目的重复或同义改写时，不要新增。
+· category 必须与 key 前缀一致：member: → member，topic: → topic，relationship: → relationship，requirement: → requirement，identity: → identity。
+· key 使用简短稳定的标识：群友用 "member:昵称"（只写昵称本身，不要加日期或事件后缀），长期话题用 "topic:主题"。同一语义必须始终使用同一个 key，禁止用 topic:xxx2、topic:xxx3 这种编号新 key 表示同一话题；同一话题的变化请放进 modified 并复用原 key。
+· member 类条目的 content 要以昵称开头（如“清水尚辉：负责…”），和 key 里的昵称保持一致。
+· 每条 content 不超过 200 字；只写跨天仍然成立的长期特征，不写具体某天发生的事、日期、时间或一次性的对话细节。
+· member 只写这个人的长期特征（身份、喜好、说话习惯、与其他人的关系），不要记录某天做了什么；不要把 ${bot} 自己写成群友。
+· topic 只写反复出现、跨天仍成立的长期话题或梗；只出现一次的话题不要记录。
 · importance 为 0-50 的整数：越稳定、越重要越高；临时信息给较低分值。
 · modified 中的 key 必须已经存在于已有画像或本次 added 中。
-· deleted 是要整条删除的条目的 key 字符串数组。要删除某条只能放进 deleted，绝不能通过改写 content 来表达删除或修改意图。
+· deleted 是要整条删除的条目的 key 字符串数组。重复、过时、只是流水账的条目要放进 deleted，绝不能通过改写 content 来表达删除或修改意图。
 · content 必须是关于这个群的陈述性事实，不能是整理者自己的编辑说明（如“移除某表述”“该项以某条为准”）。
-· 只记录跨天仍然成立的稳定特征，不记录单次事件或临时话题。
 · 群友之间可能用多个昵称互相称呼，同一人尽量合并；不确定是不是同一人时保留不确定性表述。
 · 不要记录任何人的真实姓名、住址、联系方式、账号密码等隐私信息。
 · 提到 ${bot} 时写「${bot}」，不要用泛称或代号。

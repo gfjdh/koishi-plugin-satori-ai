@@ -267,6 +267,8 @@ export class SAT extends Sat {
       profile_max_entries: this.config.profile_max_entries,
       profile_context_entries: this.config.profile_context_entries,
       profile_update_window_days: this.config.profile_update_window_days,
+      group_profile_context_chars: this.config.group_profile_context_chars,
+      group_profile_category_shares: this.config.group_profile_category_shares,
     }
   }
   private getMiddlewareConfig(): MiddlewareConfig & FavorabilityConfig {

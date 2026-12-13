@@ -1,5 +1,10 @@
 // src/memory/delta.ts
-// 画像增量合并。零运行时依赖，方便离线测试。
+// 画像增量合并。只依赖同目录的 compact 纯函数，方便离线测试。
+import {
+  canonicalProfileKey, canonicalProfileKeyWithoutDigits, categoryFromKey,
+  hasProfileNumericSuffix, mergeProfileContent, normalizeProfileText,
+  profileContentSimilarity,
+} from './compact'
 
 export interface DeltaEntry {
   key: string
@@ -111,34 +116,95 @@ export function applyProfileDelta<T extends ProfileEntryLike>(
     if (entry?.key) merged.set(entry.key, { ...entry })
   }
 
+  const rawName = (key: string) => {
+    const colon = (key || '').indexOf(':')
+    return colon >= 0 ? key.slice(colon + 1).trim() : (key || '').trim()
+  }
+  /** 已有 key 是不带数字的 base，新 key 只是 base + 数字：强信号，直接归并。 */
+  const isNumberedVariant = (existing: string, incoming: string) => {
+    const base = rawName(existing)
+    const target = rawName(incoming)
+    if (!base || hasProfileNumericSuffix(base) || !target.startsWith(base)) return false
+    return /^[0-9]+$/.test(target.slice(base.length))
+  }
+
+  /**
+   * 模型可能继续使用旧版编号 key（topic:X2），或使用规范化后相同的 key。
+   * 优先用完全匹配；否则用 canonical key 找到已有条目，避免同一语义
+   * 在合并后又被写成一条新条目。
+   */
+  const resolveKey = (key: string, content?: string): string | null => {
+    if (merged.has(key)) return key
+    const canonical = canonicalProfileKey(key)
+    const base = canonicalProfileKeyWithoutDigits(key)
+    for (const [existing, entry] of merged) {
+      if (canonicalProfileKey(existing) !== canonical) continue
+      // 标点/括号差异、或 base + 数字的编号 key 可以直接归并；
+      // 其余 canonical 相同的情况（如 TH2 / TH21）要求正文相似，
+      // 避免把编号相近但主题不同的条目误当成同一条。
+      const force = canonicalProfileKeyWithoutDigits(existing) === base
+        || isNumberedVariant(existing, key)
+      if (force || content === undefined
+        || profileContentSimilarity(entry.content, content) >= 0.5) {
+        return existing
+      }
+    }
+    return null
+  }
+
   const incoming = new Map<string, T>()
 
   for (const item of delta.added || []) {
     if (!item?.key || !item?.content) continue
-    incoming.set(item.key, {
-      key: item.key,
-      category: item.category || 'fact',
-      content: item.content,
-      importance: clampImportance(item.importance),
+    const key = resolveKey(item.key, item.content) || item.key
+    const base = merged.get(key)
+    incoming.set(key, {
+      key,
+      category: categoryFromKey(key) || item.category || base?.category || 'fact',
+      // added 撞上已有 key（尤其是编号 key）时按合并处理，避免只保留新内容、
+      // 把旧条目里更完整的长期信息冲掉；最终长度由 compact 截断。
+      content: base ? mergeProfileContent(base.content, item.content, 2000) : item.content,
+      importance: clampImportance(item.importance, base?.importance ?? 10),
       updatedAt: now,
     } as T)
   }
 
   for (const item of delta.modified || []) {
     if (!item?.key) continue
-    const base = incoming.get(item.key) || merged.get(item.key)
+    const key = resolveKey(item.key, item.content) || item.key
+    const base = incoming.get(key) || merged.get(key)
     if (!base && !item.content) continue
-    incoming.set(item.key, {
-      key: item.key,
-      category: item.category || base?.category || 'fact',
+    const category = categoryFromKey(key) || item.category || base?.category || 'fact'
+    const importance = clampImportance(item.importance, base?.importance ?? 10)
+    // 模型常把整份画像重写一遍：正文没变、重要度也没变时不刷新 updatedAt，
+    // 否则所有条目都会显得「刚刚活跃」，排序和淘汰都会失真。
+    if (base && item.content !== undefined
+      && normalizeProfileText(item.content) === normalizeProfileText(base.content)
+      && category === base.category
+      && importance === base.importance) {
+      continue
+    }
+    // 只改了 key 之外的东西、而且什么都没变时也不刷新 updatedAt
+    if (base && item.content === undefined
+      && category === base.category
+      && importance === base.importance) {
+      continue
+    }
+    incoming.set(key, {
+      key,
+      category,
       content: item.content ?? base?.content ?? '',
-      importance: clampImportance(item.importance, base?.importance ?? 10),
-      updatedAt: now,
+      importance,
+      updatedAt: item.content !== undefined
+        && normalizeProfileText(item.content) === normalizeProfileText(base?.content || '')
+        ? (base?.updatedAt || now)
+        : now,
     } as T)
   }
 
-  for (const key of delta.deleted || []) {
-    if (!key) continue
+  for (const rawKey of delta.deleted || []) {
+    if (!rawKey) continue
+    const key = resolveKey(rawKey) || rawKey
     merged.delete(key)
     incoming.delete(key)
   }

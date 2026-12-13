@@ -253,6 +253,8 @@ export namespace Sat {
     profile_max_entries: number
     profile_context_entries: number
     profile_update_window_days: number
+    group_profile_context_chars: number
+    group_profile_category_shares: Record<string, number>
 
     enable_reasoner_like: boolean
     max_usage: number[]
@@ -454,6 +456,15 @@ export namespace Sat {
       profile_max_entries: Schema.number().default(100).description('用户画像最多保留的条目数'),
       profile_context_entries: Schema.number().default(100).description('每次注入系统提示的画像条目数上限（按重要度/更新时间取前 N 条）'),
       profile_update_window_days: Schema.number().default(7).description('画像只由最近 N 天内结束的日总结更新，避免历史回填阶段反复调用模型（0 为不限制）'),
+      group_profile_context_chars: Schema.number().min(0).default(6000).description('群画像注入系统提示的字数预算；0 表示沿用画像条目数上限'),
+      group_profile_category_shares: Schema.object({
+        member: Schema.number().min(0).default(40),
+        topic: Schema.number().min(0).default(30),
+        relationship: Schema.number().min(0).default(10),
+        identity: Schema.number().min(0).default(5),
+        requirement: Schema.number().min(0).default(5),
+        fact: Schema.number().min(0).default(10),
+      }).description('群画像各类别占注入预算的百分比；某类没用完的预算按 member→topic→其他 的顺序回补'),
     }).description('分层记忆设置'),
 
     Schema.object({
